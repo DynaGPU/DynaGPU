@@ -1,2 +1,5 @@
 __pycache__/
 *.pyc
+/bin/
+spike/shim/*.so
+spike/probe/agent_probe

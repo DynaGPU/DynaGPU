@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  # NVIDIA open-gpu-kernel-modules tag whose headers the shim is built against.
+  # Keep it equal to a driver version on the tested list.
+  OGKM_VERSION: "610.57.04"
+
+jobs:
+  go:
+    name: Go build, test and lint
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Check formatting
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - name: Check go.mod is tidy
+        run: go mod tidy && git diff --exit-code -- go.mod go.sum
+      - name: Build
+        run: make build
+      - name: Test
+        run: make test
+      - name: Vet
+        run: go vet ./...
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.1
+
+  shim:
+    name: Build the C shim
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch NVIDIA driver headers (MIT)
+        run: |
+          git clone --depth 1 --branch "$OGKM_VERSION" \
+            https://github.com/NVIDIA/open-gpu-kernel-modules.git "$RUNNER_TEMP/ogkm"
+      - name: Build shim and probe
+        run: make shim OGKM="$RUNNER_TEMP/ogkm"
+      - name: Shim exports its hooks
+        run: nm -D --defined-only spike/shim/libdynagpu_shim.so | grep -w ioctl
+
+  dco:
+    name: DCO sign-off
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Every commit is signed off
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          missing=0
+          for c in $(git rev-list --no-merges "$BASE..$HEAD"); do
+            if ! git show -s --format=%B "$c" | grep -q '^Signed-off-by: '; then
+              echo "Missing Signed-off-by: $(git show -s --format='%h %s' "$c")"
+              missing=1
+            fi
+          done
+          exit $missing
