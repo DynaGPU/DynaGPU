@@ -3,3 +3,4 @@ __pycache__/
 /bin/
 spike/shim/*.so
 spike/probe/agent_probe
+/shim/build/

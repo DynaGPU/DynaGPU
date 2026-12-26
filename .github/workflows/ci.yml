@@ -38,18 +38,23 @@ jobs:
           version: v2.1
 
   shim:
-    name: Build the C shim
+    name: Shim build and tests
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
       - name: Fetch NVIDIA driver headers (MIT)
         run: |
           git clone --depth 1 --branch "$OGKM_VERSION" \
             https://github.com/NVIDIA/open-gpu-kernel-modules.git "$RUNNER_TEMP/ogkm"
-      - name: Build shim and probe
+      - name: Build the shim
         run: make shim OGKM="$RUNNER_TEMP/ogkm"
-      - name: Shim exports its hooks
-        run: nm -D --defined-only spike/shim/libdynagpu_shim.so | grep -w ioctl
+      - name: Unit and end-to-end tests (fake driver, no GPU)
+        run: make shim-test OGKM="$RUNNER_TEMP/ogkm"
+      - name: Build the spike shim and probe
+        run: make spike OGKM="$RUNNER_TEMP/ogkm"
 
   dco:
     name: DCO sign-off
