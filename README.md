@@ -150,7 +150,7 @@ DynaGPU adds **one thin layer** to your cluster. Everything else already exists.
 
 | Component | What it does, in plain words |
 | --- | --- |
-| **NRI plugin** | Adds the helper to each GPU app as its container starts, and tags it with its pod and claim |
+| **NRI plugin** | Adds the helper to each GPU app as its container starts, and tags it with its pod and claim. It runs inside the node agent |
 | **Helper (shim)** | A tiny library inside each app. It notes the app's GPU queue when the app starts using the GPU, and tells the node agent |
 | **Node agent** | One per GPU server: the brain of DynaGPU |
 | Node agent: claim watcher | Reads how much GPU time each app was given |

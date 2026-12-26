@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/DynaGPU/DynaGPU/pkg/core"
@@ -64,8 +65,33 @@ type Config struct {
 	// DriverVersionPath overrides where the driver version is read from.
 	DriverVersionPath string `json:"driverVersionPath,omitempty"`
 
+	// ShareSource is where shares come from: "file" (the rules below, the
+	// default) or "kubernetes" (the pods' resource claims).
+	ShareSource string `json:"shareSource,omitempty"`
+	// NodeName is this node's name in Kubernetes. Default: the NODE_NAME
+	// environment variable. Only used with shareSource "kubernetes".
+	NodeName string `json:"nodeName,omitempty"`
+	// CapacityName is the DRA capacity that holds the share of GPU time.
+	// Default "compute". Only used with shareSource "kubernetes".
+	CapacityName string `json:"capacityName,omitempty"`
+
+	// InjectShim makes the agent add the shim to new GPU containers through
+	// the container runtime's NRI socket. Default true with shareSource
+	// "kubernetes"; it cannot be used with "file".
+	InjectShim *bool `json:"injectShim,omitempty"`
+	// NRISocket is the container runtime's NRI socket.
+	// Default /var/run/nri/nri.sock.
+	NRISocket string `json:"nriSocket,omitempty"`
+	// ShimSource is the shim library among the agent's own files.
+	// Default /usr/lib/dynagpu/libdynagpu.so.
+	ShimSource string `json:"shimSource,omitempty"`
+	// ShimHostDir is the directory on the node the agent copies the shim
+	// to, and containers get mounted. The agent must see it under the same
+	// path as the node does. Default /var/lib/dynagpu/lib.
+	ShimHostDir string `json:"shimHostDir,omitempty"`
+
 	// Shares are tried in order; the first rule that selects an app wins.
-	Shares []Rule `json:"shares"`
+	Shares []Rule `json:"shares,omitempty"`
 	// DefaultShare is given to GPU apps that no rule selects. 0 leaves them
 	// alone, with the GPU's default turn.
 	DefaultShare int `json:"defaultShare,omitempty"`
@@ -101,7 +127,44 @@ func Parse(b []byte) (*Config, error) {
 	return &c, nil
 }
 
+// Share sources.
+const (
+	SourceFile       = "file"
+	SourceKubernetes = "kubernetes"
+)
+
 func (c *Config) validate() error {
+	switch c.ShareSource {
+	case "":
+		c.ShareSource = SourceFile
+	case SourceFile:
+	case SourceKubernetes:
+		// Rules by tag would let an app choose its own share by setting a
+		// tag; with Kubernetes the share comes from the claim only.
+		if len(c.Shares) != 0 || c.DefaultShare != 0 {
+			return errors.New(`with shareSource "kubernetes" the shares come from the pods' claims: remove "shares" and "defaultShare"`)
+		}
+	default:
+		return fmt.Errorf(`shareSource %q: must be "file" or "kubernetes"`, c.ShareSource)
+	}
+	if c.ShareSource != SourceKubernetes && (c.InjectShim != nil && *c.InjectShim) {
+		return errors.New(`"injectShim" needs shareSource "kubernetes": the agent must know which containers have a share`)
+	}
+	if c.InjectShim == nil {
+		on := c.ShareSource == SourceKubernetes
+		c.InjectShim = &on
+	}
+	if c.ShimSource == "" {
+		c.ShimSource = "/usr/lib/dynagpu/libdynagpu.so"
+	}
+	if c.ShimHostDir == "" {
+		c.ShimHostDir = "/var/lib/dynagpu/lib"
+	}
+	for name, path := range map[string]string{"shimSource": c.ShimSource, "shimHostDir": c.ShimHostDir} {
+		if !filepath.IsAbs(path) {
+			return fmt.Errorf("%s %q: must be an absolute path", name, path)
+		}
+	}
 	if c.Lease < 0 || c.Cycle < 0 || c.MinTurn < 0 {
 		return errors.New("durations must not be negative")
 	}
@@ -144,7 +207,7 @@ func (c *Config) Planner() core.PlannerConfig {
 func (c *Config) ShareFunc() core.ShareFunc {
 	rules := append([]Rule(nil), c.Shares...)
 	def := c.DefaultShare
-	return func(p core.ProcessInfo) (int, bool) {
+	return func(_ core.QueueID, p core.ProcessInfo) (int, bool) {
 		for _, r := range rules {
 			if r.matches(p) {
 				return r.Share, true

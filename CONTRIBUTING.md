@@ -13,7 +13,7 @@ Thanks for your interest. DynaGPU is at an early stage, so issues, test results 
 You need Go 1.22 or newer and `golangci-lint` v2.
 
 ```bash
-make          # build bin/dynagpu-agent and bin/dynagpu-nri-plugin
+make          # build bin/dynagpu-agent
 make test     # unit tests
 make lint     # go vet and golangci-lint
 make check    # all three, as CI runs them

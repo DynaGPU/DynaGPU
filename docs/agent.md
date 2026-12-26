@@ -1,12 +1,12 @@
 # Running the Node Agent
 
-_Written 2026-12-26. Covers the agent as of Stage 4 of [the plan](plan.md): shares only, no Kubernetes. Tested against a fake driver; not yet run on a GPU._
+_Written 2026-12-26. Covers the agent as of Stage 5 of [the plan](plan.md): shares only, from a file or from Kubernetes claims. Tested against a fake driver and a fake API server; not yet run on a GPU or in a cluster._
 
 ## Summary
 
 `dynagpu-agent` runs once per GPU server. Apps that have the shim loaded connect to it; it works out each app's turn length from its share and has the shims apply it.
 
-For now the shares come from a configuration file. Reading them from Kubernetes claims is Stage 5.
+The shares come from a configuration file, or from the pods' resource claims in Kubernetes.
 
 ## Quick start on one machine
 
@@ -42,6 +42,7 @@ bin/dynagpu-agent --config agent.json --check
 | `minTurn` | `"5ms"` | The shortest turn given |
 | `allowUntestedDriver` | `false` | Enforce on NVIDIA driver branches outside 535 to 620 |
 | `driverVersionPath` | `/sys/module/nvidia/version` | Where to read the driver version |
+| `shareSource` | `"file"` | `"file"`: the rules in `shares`. `"kubernetes"`: the pods' resource claims, see [On Kubernetes](#on-kubernetes) |
 
 ### Share rules
 
@@ -55,7 +56,7 @@ bin/dynagpu-agent --config agent.json --check
 - A rule selects an app when **every** selector it sets (`pod`, `container`, `claim`) equals the app's tag.
 - Rules are tried in order and **the first match wins**, so put specific rules first.
 - `share` is 1 to 100, a percentage of the GPU's time when the GPU is busy.
-- The tags are what the app's environment says: `DYNAGPU_POD_UID`, `DYNAGPU_CONTAINER`, `DYNAGPU_CLAIM`. **An app can claim any tag it likes.** That is acceptable on one machine you control; Stage 5 checks them against what the container runtime recorded.
+- The tags are what the app's environment says: `DYNAGPU_POD_UID`, `DYNAGPU_CONTAINER`, `DYNAGPU_CLAIM`. **An app can claim any tag it likes.** That is acceptable on one machine you control. With `shareSource` `"kubernetes"` the tags are not used at all.
 
 ### How shares become turns
 
@@ -73,11 +74,71 @@ Two things follow that are easy to miss:
 - **Only apps the agent manages are in the plan.** An app with no rule (and `defaultShare` 0), or without the shim, keeps the GPU's default 2 ms turn and still takes its turns. It takes time away from the managed apps, so their split of the *whole* GPU is no longer what the rules say.
 - **A small share means a long wait.** With 95 and 5, the small app waits up to 95 ms for its next turn; with 99 and 1, up to 495 ms.
 
+## On Kubernetes
+
+With `"shareSource": "kubernetes"` there are no rules to write. A container's share is the `compute` capacity that the scheduler granted in its `ResourceClaim`:
+
+```json
+{"shareSource": "kubernetes"}
+```
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `nodeName` | `$NODE_NAME` | This node's name. Only its pods are watched |
+| `capacityName` | `"compute"` | The DRA capacity that holds the share of GPU time, 1 to 100. A driver-qualified name such as `gpu.example.com/compute` matches too |
+| `injectShim` | `true` | Add the shim to new GPU containers through the container runtime's NRI socket |
+| `nriSocket` | `/var/run/nri/nri.sock` | The runtime's NRI socket |
+| `shimSource` | `/usr/lib/dynagpu/libdynagpu.so` | The shim library among the agent's own files |
+| `shimHostDir` | `/var/lib/dynagpu/lib` | Where on the node the agent copies the library, for containers to mount |
+
+`shares` and `defaultShare` are refused here: a rule that selects by tag would let an app pick its own share.
+
+### What the agent needs from the node
+
+- **The node's process IDs** (`hostPID: true` in a pod). Without them it cannot tell which process an app is, and leaves every app alone.
+- **Three node directories under the same path as on the node:** the directory of `socket`, `shimHostDir`, and the directory of `nriSocket`.
+- **NRI turned on in the container runtime.** containerd has it on by default from version 2.0; for other versions and runtimes, check their configuration.
+- **Permission to read pods in all namespaces, and to read ResourceClaims.**
+
+### What a container gets
+
+A container whose claim holds a share is changed as it is created. Nothing else is touched:
+
+| Change | Value |
+| --- | --- |
+| Read-only mount | `shimHostDir` at `/opt/dynagpu/lib` |
+| Read-only mount | The socket's directory at `/run/dynagpu` |
+| `LD_PRELOAD` | `/opt/dynagpu/lib/libdynagpu.so`, added after anything the image already preloads |
+| `DYNAGPU_AGENT_SOCK` | `/run/dynagpu/agent.sock` |
+| `DYNAGPU_POD_UID`, `DYNAGPU_CONTAINER`, `DYNAGPU_CLAIM` | Labels for the logs |
+
+Containers that already run when the agent first starts cannot be changed. They get the shim the next time they are created.
+
+### How an app is matched to its pod
+
+1. The kernel says which process is on the other end of the socket.
+2. That process's cgroup path, in `/proc/<pid>/cgroup`, holds its container ID. The app cannot change it.
+3. The container runtime told the agent which pod and container that ID is. Failing that, the pod's status in the API server says so.
+4. The pod's claim says how much GPU time the container was granted.
+
+What the app says about itself is not used in any step.
+
+### What is not enforced
+
+| Case | Result |
+| --- | --- |
+| Container without a claim, or a claim without `compute` | Left alone |
+| `compute` that is not a whole number from 1 to 100 | Left alone, with the reason in the log |
+| One container, several GPUs with different shares | Left alone: telling a pod's GPUs apart is not built yet. The same share on every GPU works |
+| App that drops `LD_PRELOAD`, is statically linked, or sets `DYNAGPU_DISABLE` | Runs with the GPU's default turns. DynaGPU [is not a security boundary](design/shim-protocol.md#known-limits) |
+| Image built on musl (Alpine) | Not tested. The library is built for glibc, as CUDA images are, and is not expected to load |
+| Pod created while the agent was down | Not given the shim until its container is created again |
+
 ## While it runs
 
 | Signal | Effect |
 | --- | --- |
-| `SIGHUP` | Reads the file again and replans every GPU. Only the shares are reloaded; other keys need a restart. A file with an error is refused and the running shares stay |
+| `SIGHUP` | Reads the file again and replans every GPU. Only the shares are reloaded; other keys need a restart. A file with an error is refused and the running shares stay. With shares from Kubernetes there is nothing to reload |
 | `SIGUSR1` | Logs the current plan: every GPU, every app, its share, the turn it should have and the turn in force |
 | `SIGTERM`, `SIGINT` | Stops. Every app is back on normal turns before the agent exits |
 
@@ -89,6 +150,9 @@ Apps are never restarted for any of this. After an agent restart, the shims reco
 | --- | --- |
 | The NVIDIA driver is outside branches 535 to 620, or no driver is loaded | Logs `NOT ENFORCING on this node`, serves no socket, and stays running. No app is touched |
 | Another agent already serves the socket | Refuses to start |
+| The API server cannot be reached | Shares already known stay in force; new pods wait |
+| The NRI socket is missing | Logs that new containers do **not** get the shim, and keeps trying. Apps that have the shim are still managed |
+| A container is created before the agent has heard of its pod | Waits up to 1 s, then lets the container start unchanged and logs a warning |
 | A turn length cannot be set | Logs it, shows it under `SIGUSR1`, and tries again after 1 s, doubling up to 30 s |
 | The driver does not keep a turn length | The same. The shim puts the app's own turn back meanwhile |
 | An app stops answering | Its shim is disconnected, which makes the shim undo everything |
@@ -97,5 +161,5 @@ Apps are never restarted for any of this. After an agent restart, the shims reco
 ## Not built yet
 
 - Hard limits and priority (Stage 6), metrics (Stage 7), multi-GPU apps switched together (Stage 8).
-- Shares from Kubernetes claims and automatic shim injection (Stage 5).
+- A container image, a Helm chart, and a test in a real cluster (rest of Stage 5).
 - **Multi-GPU apps:** each GPU is planned by itself. A job that needs all its GPUs at the same moment can run far below its share ([week 3, E11](../spike/results/week3.md#e11-nccl)). Do not rely on shares for such jobs yet.

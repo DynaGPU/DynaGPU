@@ -16,6 +16,8 @@ import (
 	"syscall"
 	"time"
 
+	"k8s.io/client-go/kubernetes"
+
 	"github.com/DynaGPU/DynaGPU/internal/config"
 	"github.com/DynaGPU/DynaGPU/pkg/backend/nvidia"
 	"github.com/DynaGPU/DynaGPU/pkg/core"
@@ -24,6 +26,7 @@ import (
 
 func main() {
 	configPath := flag.String("config", "/etc/dynagpu/agent.json", "configuration file")
+	kubeconfig := flag.String("kubeconfig", "", `kubeconfig file, for shareSource "kubernetes" outside a cluster`)
 	check := flag.Bool("check", false, "check the configuration file and exit")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
@@ -63,7 +66,7 @@ func main() {
 	}()
 
 	log.Info("starting", "version", version.Version, "config", *configPath)
-	if err := run(ctx, options{configPath: *configPath, reload: reload, status: status, log: log}); err != nil {
+	if err := run(ctx, options{configPath: *configPath, kubeconfig: *kubeconfig, reload: reload, status: status, log: log}); err != nil {
 		log.Error("stopped", "err", err)
 		os.Exit(1)
 	}
@@ -72,8 +75,11 @@ func main() {
 
 type options struct {
 	configPath string
-	reload     <-chan struct{} // read the configuration again
-	status     <-chan struct{} // log the current plan
+	kubeconfig string               // for running outside a cluster; empty = in-cluster
+	kube       kubernetes.Interface // set by tests in place of a real cluster
+	procRoot   string               // where the node's processes are; default /proc
+	reload     <-chan struct{}      // read the configuration again
+	status     <-chan struct{}      // log the current plan
 	log        *slog.Logger
 }
 
@@ -93,15 +99,31 @@ func run(ctx context.Context, o options) error {
 	if err != nil {
 		return err
 	}
+	shares := cfg.ShareFunc()
+	var kc *cluster
+	if cfg.ShareSource == config.SourceKubernetes {
+		if kc, err = newCluster(cfg, &o); err != nil {
+			return err
+		}
+		shares = kc.share
+	}
 	engine, err := core.NewEngine(backend, core.EngineConfig{
-		Planner: cfg.Planner(), Shares: cfg.ShareFunc(), Logger: o.log,
+		Planner: cfg.Planner(), Shares: shares, Logger: o.log,
 	})
 	if err != nil {
 		return err
 	}
 
-	done := make(chan error, 1)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan error, 2)
 	go func() { done <- engine.Run(ctx) }()
+	if kc != nil {
+		// Not on a node that is not enforcing: there, no container is touched.
+		if _, err := backend.Probe(ctx); err == nil {
+			go kc.run(ctx, engine.Replan, done)
+		}
+	}
 	for {
 		select {
 		case err := <-done:
@@ -115,6 +137,10 @@ func run(ctx context.Context, o options) error {
 			}
 			return err
 		case <-o.reload:
+			if cfg.ShareSource == config.SourceKubernetes {
+				o.log.Warn("nothing to reload: the shares come from the pods' claims")
+				continue
+			}
 			next, err := config.Load(o.configPath)
 			if err != nil {
 				o.log.Error("configuration not reloaded, keeping the old one", "err", err)

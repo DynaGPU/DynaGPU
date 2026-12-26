@@ -17,7 +17,6 @@ all: build
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o bin/dynagpu-agent ./cmd/agent
-	go build -ldflags "$(LDFLAGS)" -o bin/dynagpu-nri-plugin ./cmd/nri-plugin
 
 test:
 	go test -race ./...
