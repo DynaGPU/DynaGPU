@@ -86,6 +86,13 @@ func (b *Backend) Run(ctx context.Context, sink func(core.Event)) error {
 	return nil
 }
 
+// Running reports whether Run is active and events reach the core.
+func (b *Backend) Running() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.sink != nil
+}
+
 // Emit plays an event from the GPU side: it updates the fake's own queues
 // and passes the event to the core, if Run is active.
 func (b *Backend) Emit(ev core.Event) {

@@ -1,0 +1,391 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sort"
+	"sync"
+	"time"
+)
+
+// ShareFunc says what share of a GPU's time a process was given. managed is
+// false for a process DynaGPU should leave alone.
+type ShareFunc func(ProcessInfo) (share int, managed bool)
+
+// EngineConfig configures an Engine. Zero fields take their defaults.
+type EngineConfig struct {
+	Planner PlannerConfig // default DefaultPlannerConfig()
+	Shares  ShareFunc     // default: no process is managed
+
+	// A setting that fails is tried again after RetryMin, doubling up to
+	// RetryMax. Defaults 1 s and 30 s.
+	RetryMin, RetryMax time.Duration
+
+	Logger *slog.Logger // default slog.Default()
+}
+
+// QueueStatus is the state of one queue, for people and metrics.
+type QueueStatus struct {
+	Queue   QueueID
+	Process ProcessInfo
+	Managed bool
+	Share   int
+	// Want is the turn length the plan gives the queue; Applied is the one
+	// in force. They differ while a change is on its way or is failing.
+	// Zero means the app's own turn length.
+	Want, Applied time.Duration
+	// Err is why the last try to apply Want failed, if it did.
+	Err error
+}
+
+// GPUStatus is the plan for one GPU.
+type GPUStatus struct {
+	GPU           string
+	Cycle         time.Duration
+	TotalShare    int
+	Overcommitted bool
+	Clamped       bool
+	Queues        []QueueStatus // sorted by process
+}
+
+// Engine keeps every GPU's queues at the turn lengths their shares call
+// for. It replans a GPU whenever an app starts or stops using it, the shares
+// change, or a backend drops its settings.
+type Engine struct {
+	backend Backend
+	cfg     EngineConfig
+	log     *slog.Logger
+
+	mu     sync.Mutex // guards everything below
+	shares ShareFunc
+	queues map[QueueID]*queueState
+	plans  map[string]Plan // per GPU
+	inbox  []Event
+	reload bool
+
+	wake chan struct{} // the inbox or the shares changed
+}
+
+type queueState struct {
+	info     ProcessInfo
+	managed  bool
+	share    int
+	want     time.Duration
+	applied  time.Duration
+	failures int
+	nextTry  time.Time
+	err      error
+}
+
+// NewEngine returns an engine for one backend.
+func NewEngine(b Backend, cfg EngineConfig) (*Engine, error) {
+	if cfg.Planner == (PlannerConfig{}) {
+		cfg.Planner = DefaultPlannerConfig()
+	}
+	if cfg.Shares == nil {
+		cfg.Shares = func(ProcessInfo) (int, bool) { return 0, false }
+	}
+	if cfg.RetryMin == 0 {
+		cfg.RetryMin = time.Second
+	}
+	if cfg.RetryMax == 0 {
+		cfg.RetryMax = 30 * time.Second
+	}
+	if cfg.RetryMin < 0 || cfg.RetryMax < cfg.RetryMin {
+		return nil, fmt.Errorf("retry times %v to %v: need 0 < RetryMin <= RetryMax", cfg.RetryMin, cfg.RetryMax)
+	}
+	if cfg.Logger == nil {
+		cfg.Logger = slog.Default()
+	}
+	if _, err := cfg.Planner.Plan(nil); err != nil {
+		return nil, err
+	}
+	return &Engine{
+		backend: b, cfg: cfg, log: cfg.Logger, shares: cfg.Shares,
+		queues: map[QueueID]*queueState{}, plans: map[string]Plan{},
+		wake: make(chan struct{}, 1),
+	}, nil
+}
+
+// SetShares replaces the share rules. Every GPU is replanned.
+func (e *Engine) SetShares(f ShareFunc) {
+	e.mu.Lock()
+	e.shares = f
+	e.reload = true
+	e.mu.Unlock()
+	e.poke()
+}
+
+func (e *Engine) poke() {
+	select {
+	case e.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Run enforces shares until ctx is done. When it returns, every queue is
+// back on the GPU's default turns.
+//
+// It returns an error wrapping ErrUnsupported, without enforcing anything,
+// if the backend cannot set turn lengths on this node: an unknown driver
+// version, for example.
+func (e *Engine) Run(ctx context.Context) error {
+	caps, err := e.backend.Probe(ctx)
+	if err != nil {
+		return fmt.Errorf("%s backend: %w", e.backend.Name(), err)
+	}
+	if !caps.WeightedTimeslice {
+		return fmt.Errorf("%s backend cannot set turn lengths here (level %s): %w",
+			e.backend.Name(), caps.Level(), ErrUnsupported)
+	}
+	// Plan within what the backend takes.
+	plan := e.cfg.Planner
+	if caps.MaxTimeslice > 0 && caps.MaxTimeslice < plan.MaxTurn {
+		plan.MaxTurn = caps.MaxTimeslice
+	}
+	if caps.MinTimeslice > plan.MinTurn {
+		plan.MinTurn = caps.MinTimeslice
+	}
+	if _, err := plan.Plan(nil); err != nil {
+		return fmt.Errorf("%s backend takes turns of %v to %v: %w", e.backend.Name(),
+			caps.MinTimeslice, caps.MaxTimeslice, err)
+	}
+	e.log.Info("enforcing shares", "backend", e.backend.Name(), "level", caps.Level().String(),
+		"cycle", plan.Cycle, "min_turn", plan.MinTurn)
+
+	bctx, stopBackend := context.WithCancel(ctx)
+	defer stopBackend()
+	backendDone := make(chan error, 1)
+	go func() {
+		backendDone <- e.backend.Run(bctx, func(ev Event) {
+			e.mu.Lock()
+			e.inbox = append(e.inbox, ev)
+			e.mu.Unlock()
+			e.poke()
+		})
+	}()
+
+	retry := time.NewTimer(time.Hour)
+	defer retry.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			stopBackend()
+			// The backend puts every queue back before it returns.
+			if err := <-backendDone; err != nil {
+				e.log.Warn("backend reported an error while stopping", "err", err)
+			}
+			return nil
+		case err := <-backendDone:
+			if ctx.Err() != nil {
+				return nil // we are stopping, and the backend noticed first
+			}
+			if err == nil {
+				err = errors.New("stopped by itself")
+			}
+			return fmt.Errorf("%s backend: %w", e.backend.Name(), err)
+		case <-e.wake:
+		case <-retry.C:
+		}
+		next := e.step(ctx, plan)
+		if !retry.Stop() {
+			select {
+			case <-retry.C:
+			default:
+			}
+		}
+		if !next.IsZero() {
+			retry.Reset(time.Until(next))
+		}
+	}
+}
+
+// step takes in what happened, replans the GPUs it touched, and applies
+// what differs. It returns when the next retry is due, or zero for never.
+func (e *Engine) step(ctx context.Context, plan PlannerConfig) time.Time {
+	e.mu.Lock()
+	dirty := map[string]bool{}
+	for _, ev := range e.inbox {
+		switch ev := ev.(type) {
+		case QueueAdded:
+			e.queues[ev.Queue] = &queueState{info: ev.Process}
+			dirty[ev.Queue.GPU] = true
+			e.log.Info("queue added", "queue", ev.Queue.String(), "pid", ev.Process.PID,
+				"pod", ev.Process.Pod, "container", ev.Process.Container, "claim", ev.Process.Claim)
+		case QueueRemoved:
+			if _, ok := e.queues[ev.Queue]; ok {
+				delete(e.queues, ev.Queue)
+				dirty[ev.Queue.GPU] = true
+				e.log.Info("queue removed", "queue", ev.Queue.String())
+			}
+		case QueueReset:
+			if s := e.queues[ev.Queue]; s != nil {
+				// Whatever was applied is gone: apply it again now.
+				s.applied, s.failures, s.nextTry, s.err = 0, 0, time.Time{}, nil
+				e.log.Warn("queue lost its settings, applying them again", "queue", ev.Queue.String())
+			}
+		}
+	}
+	e.inbox = nil
+	if e.reload {
+		e.reload = false
+		for q := range e.queues {
+			dirty[q.GPU] = true
+		}
+		for gpu := range e.plans {
+			dirty[gpu] = true
+		}
+	}
+	for gpu := range dirty {
+		e.replan(gpu, plan)
+	}
+
+	// What has to change now.
+	type job struct {
+		q    QueueID
+		want time.Duration
+	}
+	var jobs []job
+	now := time.Now()
+	for q, s := range e.queues {
+		if s.want != s.applied && !now.Before(s.nextTry) {
+			jobs = append(jobs, job{q, s.want})
+		}
+	}
+	e.mu.Unlock()
+
+	// One slow app must not hold up the others: a driver call can take
+	// 200 ms now and then, and a hung app takes the whole command timeout.
+	errs := make([]error, len(jobs))
+	var wg sync.WaitGroup
+	for i, j := range jobs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if j.want == 0 {
+				errs[i] = e.backend.ClearTimeslice(ctx, j.q)
+			} else {
+				errs[i] = e.backend.SetTimeslice(ctx, j.q, j.want)
+			}
+		}()
+	}
+	wg.Wait()
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	now = time.Now()
+	for i, j := range jobs {
+		s := e.queues[j.q]
+		if s == nil {
+			continue // removed while we were applying
+		}
+		err := errs[i]
+		switch {
+		case err == nil:
+			s.applied, s.failures, s.nextTry, s.err = j.want, 0, time.Time{}, nil
+			e.log.Info("turn length set", "queue", j.q.String(), "turn", j.want, "share", s.share)
+		case ctx.Err() != nil:
+			// Shutting down.
+		default:
+			s.failures++
+			backoff := e.cfg.RetryMin << min(s.failures-1, 16)
+			if backoff > e.cfg.RetryMax || backoff <= 0 {
+				backoff = e.cfg.RetryMax
+			}
+			s.nextTry, s.err = now.Add(backoff), err
+			level := slog.LevelError
+			if errors.Is(err, ErrUnknownQueue) {
+				// Most likely the app is going away and its QueueRemoved is
+				// on the way, which ends the retries.
+				level = slog.LevelInfo
+			}
+			e.log.Log(ctx, level, "could not set turn length", "queue", j.q.String(), "turn", j.want,
+				"err", err, "failures", s.failures, "retry_in", backoff)
+		}
+	}
+	var next time.Time
+	for _, s := range e.queues {
+		if s.want != s.applied && (next.IsZero() || s.nextTry.Before(next)) {
+			next = s.nextTry
+		}
+	}
+	return next
+}
+
+// replan works out the turns for one GPU. Called with e.mu held.
+func (e *Engine) replan(gpu string, cfg PlannerConfig) {
+	var reqs []ShareRequest
+	for q, s := range e.queues {
+		if q.GPU != gpu {
+			continue
+		}
+		s.share, s.managed = e.shares(s.info)
+		if s.managed && s.share <= 0 {
+			s.managed = false
+		}
+		if s.managed {
+			reqs = append(reqs, ShareRequest{Queue: q, Share: s.share})
+		}
+	}
+	p, err := cfg.Plan(reqs)
+	if err != nil {
+		// Leave the GPU as it is rather than apply half a plan.
+		e.log.Error("cannot plan GPU, leaving it as it is", "gpu", gpu, "err", err)
+		return
+	}
+	found := false
+	for q, s := range e.queues {
+		if q.GPU != gpu {
+			continue
+		}
+		found = true
+		want := p.Turns[q] // zero for an unmanaged queue: its own turn length
+		if want != s.want {
+			s.want = want
+			s.failures, s.nextTry, s.err = 0, time.Time{}, nil // a new target is a new try
+		}
+	}
+	if !found {
+		delete(e.plans, gpu)
+		return
+	}
+	old, had := e.plans[gpu]
+	e.plans[gpu] = p
+	if !had || old.Cycle != p.Cycle || old.TotalShare != p.TotalShare || len(old.Turns) != len(p.Turns) {
+		e.log.Info("plan", "gpu", gpu, "queues", len(p.Turns), "cycle", p.Cycle, "total_share", p.TotalShare)
+	}
+	if p.Overcommitted {
+		e.log.Warn("shares add up to more than 100: every app gets less than it asked for",
+			"gpu", gpu, "total_share", p.TotalShare)
+	}
+	if p.Clamped {
+		e.log.Warn("shares are too far apart to keep in proportion", "gpu", gpu)
+	}
+}
+
+// Snapshot returns the current plan and state of every GPU, sorted by GPU.
+func (e *Engine) Snapshot() []GPUStatus {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	byGPU := map[string]*GPUStatus{}
+	for q, s := range e.queues {
+		g := byGPU[q.GPU]
+		if g == nil {
+			p := e.plans[q.GPU]
+			g = &GPUStatus{GPU: q.GPU, Cycle: p.Cycle, TotalShare: p.TotalShare,
+				Overcommitted: p.Overcommitted, Clamped: p.Clamped}
+			byGPU[q.GPU] = g
+		}
+		g.Queues = append(g.Queues, QueueStatus{Queue: q, Process: s.info, Managed: s.managed,
+			Share: s.share, Want: s.want, Applied: s.applied, Err: s.err})
+	}
+	out := make([]GPUStatus, 0, len(byGPU))
+	for _, g := range byGPU {
+		sort.Slice(g.Queues, func(i, j int) bool { return g.Queues[i].Queue.Process < g.Queues[j].Queue.Process })
+		out = append(out, *g)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].GPU < out[j].GPU })
+	return out
+}
