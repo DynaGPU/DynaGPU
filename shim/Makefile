@@ -55,7 +55,7 @@ $(B)/fakeapp: test/fakeapp.c
 	$(CC) -O1 -g $(WARN) -std=gnu11 $(INC) -o $@ $<
 
 test-e2e: $(B)/libdynagpu.so $(B)/libfakedrv.so $(B)/fakeapp
-	cd .. && DYNAGPU_E2E_DIR=$(abspath $(B)) go test -count=1 -race ./shim/test/e2e/...
+	cd .. && DYNAGPU_E2E_DIR=$(abspath $(B)) go test -count=1 -race ./shim/test/e2e/... ./pkg/backend/nvidia/...
 
 clean:
 	rm -rf $(B)
