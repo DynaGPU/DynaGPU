@@ -143,11 +143,32 @@ func (p *Plugin) serve(ctx context.Context) error {
 		// Late among plugins, so that LD_PRELOAD set by an earlier one is
 		// seen and kept.
 		stub.WithPluginIdx("90"),
-		stub.WithSocketPath(p.opts.NRISocket))
+		stub.WithSocketPath(p.opts.NRISocket),
+		stub.WithLogger(nriLog{p.log}))
 	if err != nil {
 		return err
 	}
 	return st.Run(ctx)
+}
+
+// nriLog sends the NRI library's own messages to the agent's log. Its
+// progress messages are of no use to an operator, so they are debug ones.
+type nriLog struct{ log *slog.Logger }
+
+func (l nriLog) Debugf(_ context.Context, format string, args ...any) {
+	l.log.Debug("nri: " + fmt.Sprintf(format, args...))
+}
+
+func (l nriLog) Infof(_ context.Context, format string, args ...any) {
+	l.log.Debug("nri: " + fmt.Sprintf(format, args...))
+}
+
+func (l nriLog) Warnf(_ context.Context, format string, args ...any) {
+	l.log.Warn("nri: " + fmt.Sprintf(format, args...))
+}
+
+func (l nriLog) Errorf(_ context.Context, format string, args ...any) {
+	l.log.Error("nri: " + fmt.Sprintf(format, args...))
 }
 
 // Synchronize is called by the runtime when the plugin connects, with every
