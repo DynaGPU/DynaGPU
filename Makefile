@@ -2,14 +2,16 @@
 #   make            build the Go binaries into bin/
 #   make test       run Go unit tests
 #   make lint       run go vet and golangci-lint
-#   make shim       build the spike shim (needs NVIDIA's open-gpu-kernel-modules headers)
+#   make shim       build the shim (needs NVIDIA's open-gpu-kernel-modules headers)
+#   make shim-test  shim unit tests and end-to-end tests, with a fake driver (no GPU)
+#   make spike      build the spike shim and probe used by the GPU tests in spike/
 #   make check      everything CI runs except the shim
 
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/DynaGPU/DynaGPU/pkg/version.Version=$(VERSION)
 OGKM    ?= $(HOME)/open-gpu-kernel-modules
 
-.PHONY: all build test lint shim check clean
+.PHONY: all build test lint shim shim-test spike check clean
 
 all: build
 
@@ -25,9 +27,17 @@ lint:
 	golangci-lint run
 
 shim:
+	$(MAKE) -C shim OGKM=$(OGKM) VERSION=$(VERSION)
+
+shim-test:
+	$(MAKE) -C shim test-unit
+	$(MAKE) -C shim OGKM=$(OGKM) VERSION=$(VERSION) test-e2e
+
+spike:
 	$(MAKE) -C spike OGKM=$(OGKM) shim/libdynagpu_shim.so probe/agent_probe
 
 check: build test lint
 
 clean:
 	rm -rf bin
+	$(MAKE) -C shim clean

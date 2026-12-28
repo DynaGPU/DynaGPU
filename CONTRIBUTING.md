@@ -24,10 +24,11 @@ The shim is C and needs NVIDIA's open driver headers at a tested driver version:
 ```bash
 git clone --depth 1 --branch 610.57.04 \
     https://github.com/NVIDIA/open-gpu-kernel-modules.git ~/open-gpu-kernel-modules
-make shim
+make shim         # build shim/build/libdynagpu.so
+make shim-test    # its unit and end-to-end tests, against a fake driver: no GPU needed
 ```
 
-Tests that need a real GPU are in [`spike/`](spike/README.md). They do not run in CI. If your change touches the shim or the driver calls, run them on a GPU machine and say in the pull request which GPU and driver you used.
+The fake driver only proves the shim's own logic. Tests that need a real GPU are in [`spike/`](spike/README.md) and do not run in CI. If your change touches the shim or the driver calls, run them on a GPU machine and say in the pull request which GPU and driver you used.
 
 ## Pull requests
 
