@@ -1,0 +1,50 @@
+# The node agent's image. It also carries the shim library.
+image:
+  repository: ghcr.io/dynagpu/dynagpu-agent
+  # Default: the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Which nodes run the agent. Limit it to your GPU nodes, for example:
+#   nodeSelector:
+#     nvidia.com/gpu.present: "true"
+# On a node without an NVIDIA driver the agent does nothing and says so in
+# its log.
+nodeSelector: {}
+
+# GPU nodes are often tainted so that only GPU pods land on them.
+tolerations:
+  - key: nvidia.com/gpu
+    operator: Exists
+    effect: NoSchedule
+
+# Extra keys for the agent's configuration file, as in docs/agent.md.
+# For example:
+#   config:
+#     capacityName: cores
+#     cycle: 20ms
+config: {}
+
+# Directories on the node. The agent sees each under the same path.
+hostPaths:
+  # Holds the socket GPU apps connect to. Mounted read-only into them.
+  socketDir: /run/dynagpu
+  # Holds the shim library. Mounted read-only into GPU apps.
+  shimDir: /var/lib/dynagpu/lib
+  # Holds the container runtime's NRI socket, nri.sock.
+  nriDir: /var/run/nri
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+# The agent sets up every GPU app's turns, so it should be among the last
+# pods to be evicted from a node.
+priorityClassName: system-node-critical
+
+podAnnotations: {}
+podLabels: {}

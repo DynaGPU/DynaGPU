@@ -1,0 +1,86 @@
+# A DRA driver for GPUs that do not exist: test/cluster/dradriver.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: fake-dra
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fake-dra-driver
+  namespace: fake-dra
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fake-dra-driver
+rules:
+  - apiGroups: ["resource.k8s.io"]
+    resources: ["resourceslices"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["resource.k8s.io"]
+    resources: ["resourceclaims"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: fake-dra-driver
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: fake-dra-driver
+subjects:
+  - kind: ServiceAccount
+    name: fake-dra-driver
+    namespace: fake-dra
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: fake-dra-driver
+  namespace: fake-dra
+spec:
+  selector:
+    matchLabels:
+      app: fake-dra-driver
+  template:
+    metadata:
+      labels:
+        app: fake-dra-driver
+    spec:
+      serviceAccountName: fake-dra-driver
+      containers:
+        - name: driver
+          image: dynagpu-e2e:e2e
+          imagePullPolicy: Never
+          command: ["/opt/fake/fake-dra-driver", "--gpus=1"]
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          volumeMounts:
+            - name: registry
+              mountPath: /var/lib/kubelet/plugins_registry
+            - name: plugins
+              mountPath: /var/lib/kubelet/plugins
+      volumes:
+        - name: registry
+          hostPath:
+            path: /var/lib/kubelet/plugins_registry
+        - name: plugins
+          hostPath:
+            path: /var/lib/kubelet/plugins
+---
+apiVersion: resource.k8s.io/v1
+kind: DeviceClass
+metadata:
+  name: gpu.fake.dynagpu.io
+spec:
+  selectors:
+    - cel:
+        expression: device.driver == "gpu.fake.dynagpu.io"

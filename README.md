@@ -150,7 +150,7 @@ DynaGPU adds **one thin layer** to your cluster. Everything else already exists.
 
 | Component | What it does, in plain words |
 | --- | --- |
-| **NRI plugin** | Adds the helper to each GPU app as its container starts, and tags it with its pod and claim |
+| **NRI plugin** | Adds the helper to each GPU app as its container starts, and tags it with its pod and claim. It runs inside the node agent |
 | **Helper (shim)** | A tiny library inside each app. It notes the app's GPU queue when the app starts using the GPU, and tells the node agent |
 | **Node agent** | One per GPU server: the brain of DynaGPU |
 | Node agent: claim watcher | Reads how much GPU time each app was given |
@@ -312,12 +312,14 @@ DynaGPU is built to **fail open**: if anything goes wrong, your GPU goes back to
 - **NVIDIA GPUs** from the Pascal generation or newer, on Linux.
 - A **GPU memory limiter**, such as your DRA driver's, NVIDIA's built-in per-container limits or HAMi-core.
 
+How to install it, and how to try it without a GPU: [Installing DynaGPU on Kubernetes](docs/install.md).
+
 ## Roadmap
 
 | Phase | Goal | Status |
 | --- | --- | --- |
 | 0. Feasibility test (3 weeks) | Prove on one GPU that turn lengths give the agreed shares, pausing is fast, and paused work resumes correctly | Done: go ([week 1](spike/results/week1.md), [week 2](spike/results/week2.md), [week 3](spike/results/week3.md)) |
-| 1. First release | Node agent, helper and NRI plugin, with guaranteed shares | Planned |
+| 1. First release | Node agent, helper and NRI plugin, with guaranteed shares | Built. Passes in a test cluster with a fake GPU; not yet tested on a real GPU |
 | 2. Limits and priority | Hard limits per time window and instant pausing for urgent work | Planned |
 | 3. Visibility | Metrics, a ready-made dashboard and the command-line tool | Planned |
 | 4. Multi-GPU and standards | Switch multi-GPU apps on all their GPUs together (tested on 2 GPUs), and propose a standard `compute` capacity for DRA | Planned |
