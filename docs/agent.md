@@ -1,6 +1,6 @@
 # Running the Node Agent
 
-_Written 2026-12-26. Covers the agent as of Stage 5 of [the plan](plan.md): shares only, from a file or from Kubernetes claims. Tested against a fake driver and a fake API server; not yet run on a GPU or in a cluster._
+_Written 2026-12-26. Covers the agent as of Stage 5 of [the plan](plan.md): shares only, from a file or from Kubernetes claims. Tested against a fake driver, and in a kind cluster with a fake GPU; not yet run on a real GPU._
 
 ## Summary
 
@@ -75,6 +75,8 @@ Two things follow that are easy to miss:
 - **A small share means a long wait.** With 95 and 5, the small app waits up to 95 ms for its next turn; with 99 and 1, up to 495 ms.
 
 ## On Kubernetes
+
+To install it in a cluster, see [Installing DynaGPU on Kubernetes](install.md). This section says what the agent does there.
 
 With `"shareSource": "kubernetes"` there are no rules to write. A container's share is the `compute` capacity that the scheduler granted in its `ResourceClaim`:
 
@@ -161,5 +163,4 @@ Apps are never restarted for any of this. After an agent restart, the shims reco
 ## Not built yet
 
 - Hard limits and priority (Stage 6), metrics (Stage 7), multi-GPU apps switched together (Stage 8).
-- A container image, a Helm chart, and a test in a real cluster (rest of Stage 5).
 - **Multi-GPU apps:** each GPU is planned by itself. A job that needs all its GPUs at the same moment can run far below its share ([week 3, E11](../spike/results/week3.md#e11-nccl)). Do not rely on shares for such jobs yet.

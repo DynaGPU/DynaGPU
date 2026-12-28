@@ -228,7 +228,8 @@ func (s *State) sync(ctx context.Context, store cache.Store, key string) error {
 	}
 	s.mu.Lock()
 	s.uidByKey[key] = uid
-	changed := !sameGrants(s.byPod[uid], grants) || !sameIDs(s.containerIDs[uid], ids)
+	newGrants := !sameGrants(s.byPod[uid], grants)
+	changed := newGrants || !sameIDs(s.containerIDs[uid], ids)
 	for _, id := range s.containerIDs[uid] {
 		delete(s.byContainerID, id)
 	}
@@ -240,12 +241,14 @@ func (s *State) sync(ctx context.Context, store cache.Store, key string) error {
 	s.setClaimUsers(uid, users)
 	s.mu.Unlock()
 
-	if changed {
+	if newGrants {
 		for name, g := range grants {
 			if g.Managed {
 				s.log.Info("GPU share", "pod", key, "container", name, "share", g.Share, "claim", g.Claim)
 			}
 		}
+	}
+	if changed {
 		s.changed()
 	}
 	return firstErr

@@ -312,12 +312,14 @@ DynaGPU is built to **fail open**: if anything goes wrong, your GPU goes back to
 - **NVIDIA GPUs** from the Pascal generation or newer, on Linux.
 - A **GPU memory limiter**, such as your DRA driver's, NVIDIA's built-in per-container limits or HAMi-core.
 
+How to install it, and how to try it without a GPU: [Installing DynaGPU on Kubernetes](docs/install.md).
+
 ## Roadmap
 
 | Phase | Goal | Status |
 | --- | --- | --- |
 | 0. Feasibility test (3 weeks) | Prove on one GPU that turn lengths give the agreed shares, pausing is fast, and paused work resumes correctly | Done: go ([week 1](spike/results/week1.md), [week 2](spike/results/week2.md), [week 3](spike/results/week3.md)) |
-| 1. First release | Node agent, helper and NRI plugin, with guaranteed shares | Planned |
+| 1. First release | Node agent, helper and NRI plugin, with guaranteed shares | Built. Passes in a test cluster with a fake GPU; not yet tested on a real GPU |
 | 2. Limits and priority | Hard limits per time window and instant pausing for urgent work | Planned |
 | 3. Visibility | Metrics, a ready-made dashboard and the command-line tool | Planned |
 | 4. Multi-GPU and standards | Switch multi-GPU apps on all their GPUs together (tested on 2 GPUs), and propose a standard `compute` capacity for DRA | Planned |

@@ -1,0 +1,10 @@
+apiVersion: v2
+name: dynagpu
+description: Fair, guaranteed GPU time sharing. Installs the DynaGPU node agent on GPU nodes.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.36.0-0"
+home: https://github.com/DynaGPU/DynaGPU
+sources:
+  - https://github.com/DynaGPU/DynaGPU

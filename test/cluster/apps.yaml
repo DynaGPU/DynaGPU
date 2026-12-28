@@ -1,0 +1,88 @@
+# The README's example, with fake GPU apps: a chatbot with 70% of the GPU's
+# time and a report job with 30%, plus a pod that asks for no GPU.
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata:
+  name: chatbot-gpu
+spec:
+  spec:
+    devices:
+      requests:
+        - name: gpu
+          exactly:
+            deviceClassName: gpu.fake.dynagpu.io
+            capacity:
+              requests:
+                memory: 50Gi
+                compute: "70"
+---
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata:
+  name: report-gpu
+spec:
+  spec:
+    devices:
+      requests:
+        - name: gpu
+          exactly:
+            deviceClassName: gpu.fake.dynagpu.io
+            capacity:
+              requests:
+                memory: 30Gi
+                compute: "30"
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: support-chatbot
+spec:
+  terminationGracePeriodSeconds: 1
+  resourceClaims:
+    - name: gpu
+      resourceClaimTemplateName: chatbot-gpu
+  containers:
+    - name: server
+      image: dynagpu-e2e:e2e
+      imagePullPolicy: Never
+      # The fake app starts using fake GPU 0 and then stays there.
+      command: ["sh", "-c", "(echo 'ctx 0'; sleep infinity) | /opt/fake/fakeapp"]
+      resources:
+        claims:
+          - name: gpu
+    # A second container in the same pod that does not use the claim.
+    - name: sidecar
+      image: dynagpu-e2e:e2e
+      imagePullPolicy: Never
+      command: ["sleep", "infinity"]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: weekly-report
+spec:
+  terminationGracePeriodSeconds: 1
+  resourceClaims:
+    - name: gpu
+      resourceClaimTemplateName: report-gpu
+  containers:
+    - name: report
+      image: dynagpu-e2e:e2e
+      imagePullPolicy: Never
+      command: ["sh", "-c", "(echo 'ctx 0'; sleep infinity) | /opt/fake/fakeapp"]
+      resources:
+        claims:
+          - name: gpu
+---
+# No claim: DynaGPU must not touch this pod at all.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: no-gpu
+spec:
+  terminationGracePeriodSeconds: 1
+  containers:
+    - name: app
+      image: dynagpu-e2e:e2e
+      imagePullPolicy: Never
+      command: ["sh", "-c", "(echo 'ctx 0'; sleep infinity) | /opt/fake/fakeapp"]
