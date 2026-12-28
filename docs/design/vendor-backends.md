@@ -29,27 +29,35 @@ Every backend answers the same four questions; everything else lives in the comm
 
 The common core keeps claims, the turn planner, limits, priority, safety leases, metrics and the CLI. It never imports vendor code.
 
-A first sketch of the interface in Go:
+The interface, as built in [`pkg/core/backend.go`](../../pkg/core/backend.go):
 
 ```go
 // Backend is implemented once per GPU vendor.
 type Backend interface {
     Name() string
 
-    // Describe: what this device + driver can do. Called at start-up.
-    Probe(dev DeviceID) (Capabilities, error)
+    // Describe: what this node's GPUs and driver can do. An unknown driver
+    // version is an error: DynaGPU then enforces nothing rather than guess.
+    Probe(ctx context.Context) (Capabilities, error)
 
-    // Find: bind to an app's GPU queue (reported by the shim or found by the agent).
-    Attach(dev DeviceID, proc ProcessRef) (QueueHandle, error)
-    Detach(h QueueHandle) error
+    // Find: serve until ctx is done, reporting queues as apps start and stop
+    // using a GPU. When Run returns, every queue is back on default turns.
+    Run(ctx context.Context, sink func(Event)) error
 
     // Control
-    SetTimeslice(h QueueHandle, d time.Duration) error
-    Pause(h QueueHandle) error
-    Resume(h QueueHandle) error
+    SetTimeslice(ctx context.Context, q QueueID, d time.Duration) error
+    ClearTimeslice(ctx context.Context, q QueueID) error
+    Pause(ctx context.Context, q QueueID) error
+    Resume(ctx context.Context, q QueueID) error
 
     // Measure
-    Usage(h QueueHandle) (time.Duration, error)
+    Usage(ctx context.Context, q QueueID) (time.Duration, error)
+}
+
+// One app process's compute work on one GPU.
+type QueueID struct {
+    Process ProcessID
+    GPU     string
 }
 
 type Capabilities struct {
@@ -59,9 +67,14 @@ type Capabilities struct {
     PerQueueUsage     bool // exact GPU time per app
     PriorityOnly      bool // only coarse priority levels
     SpatialPartition  bool // split by compute units instead of time
-    MinTimeslice      time.Duration
+    MinTimeslice, MaxTimeslice time.Duration
 }
 ```
+
+Two things changed from the first sketch, both because of what the NVIDIA tests showed:
+
+- **Queues are reported, not looked up.** The first sketch had `Attach(device, process)`. On NVIDIA the driver refuses control from outside the app, so the app's shim connects to the agent and says which GPUs it uses. The backend passes that on as events: `QueueAdded`, `QueueRemoved`, and `QueueReset` when a safety lease ran out and settings must be applied again.
+- **A queue is a process on a GPU,** not one driver queue. An app with several contexts on a GPU is one queue; the backend holds all of them to the same settings.
 
 A vendor that can't do something leaves that capability false; it never fakes it.
 
