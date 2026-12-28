@@ -158,7 +158,7 @@ DynaGPU adds **one thin layer** to your cluster. Everything else already exists.
 | Node agent: turn planner | Works out turn lengths, limits and priorities |
 | Node agent: enforcer | Sends the turn settings to the GPU driver |
 | Node agent: safety lease | Makes sure a paused app always resumes, even if DynaGPU stops |
-| Node agent: metrics | Publishes GPU time, paused time, preemptions and waiting time per app |
+| Node agent: metrics | Publishes each app's share and turn, and whether it is in force. GPU time, paused time, preemptions and waiting time per app are planned |
 | **Installer and CLI** | A Helm chart to install everything, and a command-line tool to see live turns and shares |
 
 ## Example: setting it up
@@ -254,7 +254,30 @@ spec:
 | Report job limit | 30% of each 100 ms window | At most 30 ms of GPU time per 100 ms, even at 3 AM when the chatbot is quiet |
 | Priority | Chatbot is `high`, report job is `low` | A new customer question pauses the report job straight away |
 
-**4. What you'll see.** DynaGPU publishes metrics per app (names may change):
+**4. What you'll see.** Ask the agent on the node:
+
+```
+$ kubectl -n dynagpu-system exec <agent pod> -- dgctl status
+Agent v0.1.0 on gpu-node-1, nvidia backend
+Enforcing shares at level "full"
+
+GPU GPU-b1028956-cfa2-0990-bf4a-5da9abb51763
+  cycle 16.667ms, shares add up to 100
+  POD                      CONTAINER  CLAIM        PID   SHARE  WHEN BUSY  TURN      IN FORCE  STATE
+  default/support-chatbot  server     chatbot-gpu  4242  70     70.0%      11.667ms  11.667ms  ok
+  default/weekly-report    report     report-gpu   4250  30     30.0%      5ms       5ms       ok
+```
+
+The same is published for Prometheus, with a Grafana dashboard ([Seeing What DynaGPU Is Doing](docs/visibility.md)):
+
+| Metric | Meaning |
+| --- | --- |
+| `dynagpu_enforcing` | Whether shares are enforced on the node at all |
+| `dynagpu_queue_share` | The share each app was given |
+| `dynagpu_queue_guaranteed_ratio` | The part of the GPU's time the app gets when every app is busy |
+| `dynagpu_queue_enforced` | Whether the app's turn length is in force |
+
+Planned, once limits and priority are built (names may change):
 
 | Metric | Meaning |
 | --- | --- |
@@ -321,7 +344,7 @@ How to install it, and how to try it without a GPU: [Installing DynaGPU on Kuber
 | 0. Feasibility test (3 weeks) | Prove on one GPU that turn lengths give the agreed shares, pausing is fast, and paused work resumes correctly | Done: go ([week 1](spike/results/week1.md), [week 2](spike/results/week2.md), [week 3](spike/results/week3.md)) |
 | 1. First release | Node agent, helper and NRI plugin, with guaranteed shares | Built. Passes in a test cluster with a fake GPU; not yet tested on a real GPU |
 | 2. Limits and priority | Hard limits per time window and instant pausing for urgent work | Planned |
-| 3. Visibility | Metrics, a ready-made dashboard and the command-line tool | Planned |
+| 3. Visibility | Metrics, a ready-made dashboard and the command-line tool | Metrics, dashboard and `dgctl` built for shares, with a fake GPU. Measured GPU time waits for phase 2 |
 | 4. Multi-GPU and standards | Switch multi-GPU apps on all their GPUs together (tested on 2 GPUs), and propose a standard `compute` capacity for DRA | Planned |
 
 ## Glossary

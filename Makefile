@@ -17,6 +17,7 @@ all: build
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o bin/dynagpu-agent ./cmd/agent
+	go build -ldflags "$(LDFLAGS)" -o bin/dgctl ./cmd/dgctl
 
 test:
 	go test -race ./...

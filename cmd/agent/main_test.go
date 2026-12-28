@@ -48,6 +48,7 @@ type testAgent struct {
 	reload chan struct{}
 	status chan struct{}
 	kube   kubernetes.Interface // for shareSource "kubernetes"
+	http   chan string          // where metrics and status are served, once they are
 	cancel context.CancelFunc
 	done   chan error
 }
@@ -78,9 +79,11 @@ func (a *testAgent) start() {
 	ctx, cancel := context.WithCancel(context.Background())
 	a.cancel, a.done = cancel, make(chan error, 1)
 	a.reload, a.status = make(chan struct{}, 1), make(chan struct{}, 1)
+	a.http = make(chan string, 1)
 	opts := options{configPath: a.config, reload: a.reload, status: a.status,
 		kube: a.kube, procRoot: filepath.Join(a.dir, "proc"),
-		log: slog.New(slog.NewTextHandler(io.MultiWriter(a.log), &slog.HandlerOptions{Level: slog.LevelDebug}))}
+		onListen: func(addr net.Addr) { a.http <- addr.String() },
+		log:      slog.New(slog.NewTextHandler(io.MultiWriter(a.log), &slog.HandlerOptions{Level: slog.LevelDebug}))}
 	go func() { a.done <- run(ctx, opts) }()
 	a.t.Cleanup(func() { _ = a.stop() })
 }

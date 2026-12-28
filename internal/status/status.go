@@ -1,0 +1,145 @@
+// Package status is the agent's view of itself, in a form that can be sent
+// to people: the /status endpoint, the metrics and dgctl are all made from
+// one Report.
+package status
+
+import (
+	"sync"
+	"time"
+
+	"github.com/DynaGPU/DynaGPU/pkg/core"
+)
+
+// Report is everything the agent is doing on its node.
+type Report struct {
+	Version string `json:"version"`
+	Node    string `json:"node,omitempty"`
+	Backend string `json:"backend"`
+	// Enforcing is false while the agent leaves every app alone: before it
+	// has started, and on a node whose driver it does not support.
+	Enforcing bool `json:"enforcing"`
+	// Level is how well shares are enforced: "full", "duty-cycle",
+	// "priority-only", "partition" or "none".
+	Level string `json:"level"`
+	// Reason says why not, when not Enforcing.
+	Reason string `json:"reason,omitempty"`
+	GPUs   []GPU  `json:"gpus"`
+}
+
+// GPU is the plan for one GPU.
+type GPU struct {
+	GPU string `json:"gpu"`
+	// CycleMicros is how long one round of turns takes when every managed
+	// app is busy, in µs.
+	CycleMicros   int64   `json:"cycleMicros"`
+	TotalShare    int     `json:"totalShare"`
+	Overcommitted bool    `json:"overcommitted,omitempty"`
+	Clamped       bool    `json:"clamped,omitempty"`
+	Queues        []Queue `json:"queues"`
+}
+
+// Queue is one app process on one GPU.
+type Queue struct {
+	Process uint64 `json:"process"` // the agent's own number for the process
+	PID     int    `json:"pid"`     // on the node
+	Identity
+	Managed bool `json:"managed"`
+	Share   int  `json:"share,omitempty"`
+	// WantMicros is the turn length the plan gives the app and
+	// AppliedMicros the one in force, in µs. 0 is the app's own.
+	WantMicros    int64 `json:"wantMicros,omitempty"`
+	AppliedMicros int64 `json:"appliedMicros,omitempty"`
+	// Error is why the last try to apply the turn failed, if it did.
+	Error string `json:"error,omitempty"`
+}
+
+// Identity says whose process a queue belongs to.
+type Identity struct {
+	Namespace string `json:"namespace,omitempty"`
+	Pod       string `json:"pod,omitempty"`
+	Container string `json:"container,omitempty"`
+	Claim     string `json:"claim,omitempty"`
+	// Reason says why the app is not managed, when that is known.
+	Reason string `json:"reason,omitempty"`
+}
+
+// Enforced reports whether the queue has the turn length its share calls
+// for.
+func (q Queue) Enforced() bool {
+	return q.Managed && q.WantMicros > 0 && q.WantMicros == q.AppliedMicros
+}
+
+// Guaranteed is the part of the GPU's time the queue gets when every
+// managed app on the GPU is busy, 0 to 1. It is 0 for an app that is not
+// managed.
+func (g GPU) Guaranteed(q Queue) float64 {
+	if !q.Managed || g.CycleMicros <= 0 {
+		return 0
+	}
+	return float64(q.WantMicros) / float64(g.CycleMicros)
+}
+
+// Engine is what a Source needs from core.Engine.
+type Engine interface {
+	Snapshot() []core.GPUStatus
+	Level() (core.Level, bool)
+}
+
+// Source makes Reports. Set the exported fields before use.
+type Source struct {
+	Version, Node, Backend string
+	Engine                 Engine
+	// Identify says whose process a queue is. Default: what the app said
+	// about itself.
+	Identify func(core.QueueID, core.ProcessInfo) Identity
+
+	mu     sync.Mutex
+	reason string
+}
+
+// SetNotEnforcing records why the agent enforces nothing on this node.
+func (s *Source) SetNotEnforcing(reason string) {
+	s.mu.Lock()
+	s.reason = reason
+	s.mu.Unlock()
+}
+
+// Report returns the current state.
+func (s *Source) Report() Report {
+	level, enforcing := s.Engine.Level()
+	r := Report{Version: s.Version, Node: s.Node, Backend: s.Backend,
+		Enforcing: enforcing, Level: level.String(), GPUs: []GPU{}}
+	if !enforcing {
+		s.mu.Lock()
+		r.Reason = s.reason
+		s.mu.Unlock()
+		if r.Reason == "" {
+			r.Reason = "the agent is starting or stopping"
+		}
+	}
+	for _, g := range s.Engine.Snapshot() {
+		out := GPU{GPU: g.GPU, CycleMicros: g.Cycle.Microseconds(), TotalShare: g.TotalShare,
+			Overcommitted: g.Overcommitted, Clamped: g.Clamped, Queues: []Queue{}}
+		for _, q := range g.Queues {
+			o := Queue{Process: uint64(q.Queue.Process), PID: q.Process.PID, Managed: q.Managed}
+			if s.Identify != nil {
+				o.Identity = s.Identify(q.Queue, q.Process)
+			} else {
+				o.Identity = Identity{Pod: q.Process.Pod, Container: q.Process.Container, Claim: q.Process.Claim}
+			}
+			if q.Managed {
+				o.Share = q.Share
+				o.Reason = ""
+			}
+			o.WantMicros, o.AppliedMicros = micros(q.Want), micros(q.Applied)
+			if q.Err != nil {
+				o.Error = q.Err.Error()
+			}
+			out.Queues = append(out.Queues, o)
+		}
+		r.GPUs = append(r.GPUs, out)
+	}
+	return r
+}
+
+func micros(d time.Duration) int64 { return d.Microseconds() }

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"time"
@@ -64,6 +65,11 @@ type Config struct {
 	AllowUntestedDriver bool `json:"allowUntestedDriver,omitempty"`
 	// DriverVersionPath overrides where the driver version is read from.
 	DriverVersionPath string `json:"driverVersionPath,omitempty"`
+
+	// MetricsAddr is the address, such as ":9494" or "127.0.0.1:9494",
+	// where the agent serves its metrics and its status. Default: not
+	// served.
+	MetricsAddr string `json:"metricsAddr,omitempty"`
 
 	// ShareSource is where shares come from: "file" (the rules below, the
 	// default) or "kubernetes" (the pods' resource claims).
@@ -163,6 +169,11 @@ func (c *Config) validate() error {
 	for name, path := range map[string]string{"shimSource": c.ShimSource, "shimHostDir": c.ShimHostDir} {
 		if !filepath.IsAbs(path) {
 			return fmt.Errorf("%s %q: must be an absolute path", name, path)
+		}
+	}
+	if c.MetricsAddr != "" {
+		if _, port, err := net.SplitHostPort(c.MetricsAddr); err != nil || port == "" {
+			return fmt.Errorf(`metricsAddr %q: must be an address such as ":9494" or "127.0.0.1:9494"`, c.MetricsAddr)
 		}
 	}
 	if c.Lease < 0 || c.Cycle < 0 || c.MinTurn < 0 {

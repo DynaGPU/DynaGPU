@@ -115,6 +115,30 @@ kubectl wait pod/support-chatbot pod/weekly-report pod/no-gpu --for=condition=Re
 expect_turn support-chatbot server 11667 "70% of the GPU's time"
 expect_turn weekly-report report 5000 "30% of the GPU's time"
 
+say "what someone watching sees"
+AGENT=$(kubectl -n $NS get pods -l app.kubernetes.io/name=dynagpu-agent -o jsonpath='{.items[0].metadata.name}')
+# The driver has a turn a moment before the agent hears that it has.
+view=
+for _ in $(seq 1 20); do
+  view=$(kubectl -n $NS exec "$AGENT" -- dgctl status 2>&1) && break
+  sleep 0.5
+done
+printf '%s\n' "$view" | sed 's/^/   | /'
+kubectl -n $NS exec "$AGENT" -- dgctl status >/dev/null 2>&1 || fail "dgctl status says something is not enforced"
+printf '%s\n' "$view" | grep -Eq 'default/support-chatbot +server +support-chatbot-gpu-[a-z0-9]+ +[0-9]+ +70 +70\.0% .* ok$' ||
+  fail "dgctl does not show the chatbot at 70%"
+printf '%s\n' "$view" | grep -Eq 'default/weekly-report +report +weekly-report-gpu-[a-z0-9]+ +[0-9]+ +30 +30\.0% .* ok$' ||
+  fail "dgctl does not show the report job at 30%"
+metrics=$(kubectl get --raw "/api/v1/namespaces/$NS/pods/$AGENT:9494/proxy/metrics") || fail "the agent's /metrics cannot be read"
+printf '%s\n' "$metrics" | grep -q '^dynagpu_enforcing 1$' || fail "metrics do not say the node is enforcing"
+printf '%s\n' "$metrics" | grep -Eq '^dynagpu_queue_share\{.*namespace="default",.*pod="weekly-report"\} 30$' ||
+  fail "metrics do not show the report job's share of 30"
+printf '%s\n' "$metrics" | grep -Eq '^dynagpu_queue_enforced\{.*pod="support-chatbot"\} 1$' ||
+  fail "metrics do not show the chatbot's turn as in force"
+pass "dgctl and /metrics agree with the driver: 70 and 30, both in force"
+[ "$(kubectl -n $NS get pod "$AGENT" -o jsonpath='{.status.containerStatuses[0].ready}')" = true ] ||
+  fail "the agent pod is not ready"
+
 say "what a GPU container got"
 kubectl exec support-chatbot -c server -- sh -c \
   'test "$LD_PRELOAD" = /opt/dynagpu/lib/libdynagpu.so && test -S /run/dynagpu/agent.sock && test -r "$LD_PRELOAD"' ||

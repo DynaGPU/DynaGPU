@@ -34,11 +34,17 @@ COPY pkg/ pkg/
 ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -trimpath \
       -ldflags "-s -w -X github.com/DynaGPU/DynaGPU/pkg/version.Version=$VERSION" \
-      -o /out/dynagpu-agent ./cmd/agent
+      -o /out/dynagpu-agent ./cmd/agent \
+ && CGO_ENABLED=0 go build -trimpath \
+      -ldflags "-s -w -X github.com/DynaGPU/DynaGPU/pkg/version.Version=$VERSION" \
+      -o /out/dgctl ./cmd/dgctl
 
 # The agent is one static program: it needs nothing else in its image.
+# dgctl is there to ask it what it is doing:
+#   kubectl exec <agent pod> -- dgctl status
 FROM scratch
 COPY --from=agent /out/dynagpu-agent /usr/bin/dynagpu-agent
+COPY --from=agent /out/dgctl /usr/bin/dgctl
 COPY --from=shim /src/shim/build/libdynagpu.so /usr/lib/dynagpu/libdynagpu.so
 COPY LICENSE /LICENSE
 ENTRYPOINT ["/usr/bin/dynagpu-agent"]

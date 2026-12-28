@@ -164,3 +164,21 @@ func TestExample(t *testing.T) {
 		t.Errorf("the example's chatbot share: %d, %v", s, ok)
 	}
 }
+
+func TestMetricsAddr(t *testing.T) {
+	for _, addr := range []string{":9494", "127.0.0.1:9494", "[::1]:9494", "localhost:0"} {
+		c, err := Parse([]byte(`{"metricsAddr": "` + addr + `", "defaultShare": 50}`))
+		if err != nil || c.MetricsAddr != addr {
+			t.Errorf("metricsAddr %q: %v", addr, err)
+		}
+	}
+	for _, addr := range []string{"9494", "localhost", "http://localhost:9494", "localhost:"} {
+		if _, err := Parse([]byte(`{"metricsAddr": "` + addr + `", "defaultShare": 50}`)); err == nil ||
+			!strings.Contains(err.Error(), "metricsAddr") {
+			t.Errorf("metricsAddr %q was accepted: %v", addr, err)
+		}
+	}
+	if c, err := Parse([]byte(`{"defaultShare": 50}`)); err != nil || c.MetricsAddr != "" {
+		t.Errorf("default metricsAddr %q, want none: %v", c.MetricsAddr, err)
+	}
+}
