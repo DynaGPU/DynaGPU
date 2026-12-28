@@ -44,7 +44,7 @@ agent  -> shim    welcome v=1 lease_ms=1000
 | `pod`, `container`, `claim` | Optional tags, copied from `DYNAGPU_POD_UID`, `DYNAGPU_CONTAINER` and `DYNAGPU_CLAIM`, which the NRI plugin sets. Characters that cannot be sent become `_` |
 | `lease_ms` | The lease, 100 to 60,000 ms. Outside that range, or missing, the shim uses 1,000 |
 
-The tags come from the app's own environment, so the agent uses them as a hint and checks them against what the NRI plugin recorded for that process.
+The tags come from the app's own environment, so they are labels for logs only. With shares from Kubernetes, the agent ignores them and finds the app's pod from the process's cgroup and what the container runtime recorded ([Running the Node Agent](../agent.md#how-an-app-is-matched-to-its-pod)).
 
 If the agent will not serve this shim, it answers `bye reason=<word>` and closes. The shim then waits 30 seconds before trying again. If the agent does not answer within 1 second, or is not there at all, the shim retries after 100 ms, doubling up to 2 seconds.
 

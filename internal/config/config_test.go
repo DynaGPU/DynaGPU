@@ -45,7 +45,7 @@ func TestParse(t *testing.T) {
 		{core.ProcessInfo{Pod: "p1", Container: "other"}, 10, true}, // both selectors must match
 		{core.ProcessInfo{}, 10, true},                              // the default
 	} {
-		if got, managed := share(tc.p); got != tc.want || managed != tc.managed {
+		if got, managed := share(core.QueueID{}, tc.p); got != tc.want || managed != tc.managed {
 			t.Errorf("share(%+v) = %d, %v; want %d, %v", tc.p, got, managed, tc.want, tc.managed)
 		}
 	}
@@ -60,7 +60,7 @@ func TestDefaults(t *testing.T) {
 		t.Errorf("planner %+v", c.Planner())
 	}
 	// With no default share, apps without a rule are left alone.
-	if s, managed := c.ShareFunc()(core.ProcessInfo{Claim: "x"}); managed || s != 0 {
+	if s, managed := c.ShareFunc()(core.QueueID{}, core.ProcessInfo{Claim: "x"}); managed || s != 0 {
 		t.Errorf("an app with no rule: share %d, managed %v", s, managed)
 	}
 }
@@ -75,10 +75,10 @@ func TestFirstRuleWins(t *testing.T) {
 		t.Fatal(err)
 	}
 	share := c.ShareFunc()
-	if s, _ := share(core.ProcessInfo{Pod: "p1", Container: "server"}); s != 80 {
+	if s, _ := share(core.QueueID{}, core.ProcessInfo{Pod: "p1", Container: "server"}); s != 80 {
 		t.Errorf("the specific rule: %d", s)
 	}
-	if s, _ := share(core.ProcessInfo{Pod: "p1", Container: "sidecar"}); s != 20 {
+	if s, _ := share(core.QueueID{}, core.ProcessInfo{Pod: "p1", Container: "sidecar"}); s != 20 {
 		t.Errorf("the general rule: %d", s)
 	}
 }
@@ -110,6 +110,37 @@ func TestParseRejects(t *testing.T) {
 	}
 }
 
+func TestShareSource(t *testing.T) {
+	c, err := Parse([]byte(`{"shares": []}`))
+	if err != nil || c.ShareSource != SourceFile {
+		t.Errorf("default source: %q, %v", c.ShareSource, err)
+	}
+	c, err = Parse([]byte(`{"shareSource": "kubernetes", "nodeName": "n1", "capacityName": "cores"}`))
+	if err != nil || c.ShareSource != SourceKubernetes || c.NodeName != "n1" || c.CapacityName != "cores" {
+		t.Errorf("kubernetes source: %+v, %v", c, err)
+	}
+	if !*c.InjectShim || c.ShimHostDir != "/var/lib/dynagpu/lib" || c.ShimSource != "/usr/lib/dynagpu/libdynagpu.so" {
+		t.Errorf("kubernetes defaults: inject %v, %q, %q", *c.InjectShim, c.ShimHostDir, c.ShimSource)
+	}
+	if c, err := Parse([]byte(`{"shares": []}`)); err != nil || *c.InjectShim {
+		t.Errorf("file source injects by default: %v", err)
+	}
+	if c, err := Parse([]byte(`{"shareSource": "kubernetes", "injectShim": false}`)); err != nil || *c.InjectShim {
+		t.Errorf("injectShim false was not kept: %v", err)
+	}
+	for name, in := range map[string]string{
+		"injection without kubernetes": `{"shares": [], "injectShim": true}`,
+		"relative shim directory":      `{"shareSource": "kubernetes", "shimHostDir": "lib"}`,
+		"unknown source":               `{"shareSource": "etcd"}`,
+		"kubernetes with rules":        `{"shareSource": "kubernetes", "shares": [{"claim": "a", "share": 50}]}`,
+		"kubernetes with default":      `{"shareSource": "kubernetes", "defaultShare": 10}`,
+	} {
+		if c, err := Parse([]byte(in)); err == nil {
+			t.Errorf("%s: accepted as %+v", name, c)
+		}
+	}
+}
+
 func TestLoad(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "agent.json")
 	if _, err := Load(path); err == nil {
@@ -129,7 +160,7 @@ func TestExample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s, ok := c.ShareFunc()(core.ProcessInfo{Claim: "chatbot-gpu"}); !ok || s != 70 {
+	if s, ok := c.ShareFunc()(core.QueueID{}, core.ProcessInfo{Claim: "chatbot-gpu"}); !ok || s != 70 {
 		t.Errorf("the example's chatbot share: %d, %v", s, ok)
 	}
 }

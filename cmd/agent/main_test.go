@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"k8s.io/client-go/kubernetes"
+
 	"github.com/DynaGPU/DynaGPU/internal/shimtest"
 )
 
@@ -45,6 +47,7 @@ type testAgent struct {
 	log    *syncBuffer
 	reload chan struct{}
 	status chan struct{}
+	kube   kubernetes.Interface // for shareSource "kubernetes"
 	cancel context.CancelFunc
 	done   chan error
 }
@@ -76,7 +79,8 @@ func (a *testAgent) start() {
 	a.cancel, a.done = cancel, make(chan error, 1)
 	a.reload, a.status = make(chan struct{}, 1), make(chan struct{}, 1)
 	opts := options{configPath: a.config, reload: a.reload, status: a.status,
-		log: slog.New(slog.NewTextHandler(io.MultiWriter(a.log), nil))}
+		kube: a.kube, procRoot: filepath.Join(a.dir, "proc"),
+		log: slog.New(slog.NewTextHandler(io.MultiWriter(a.log), &slog.HandlerOptions{Level: slog.LevelDebug}))}
 	go func() { a.done <- run(ctx, opts) }()
 	a.t.Cleanup(func() { _ = a.stop() })
 }
@@ -246,3 +250,5 @@ func TestAgentAlreadyRunning(t *testing.T) {
 		t.Errorf("second agent: %v, want an 'already serving' error", err)
 	}
 }
+
+func timeAfter() <-chan time.Time { return time.After(wait) }

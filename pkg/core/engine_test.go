@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,7 +25,7 @@ func queue(proc int, gpu string) core.QueueID {
 
 // byClaim gives each process the share its claim name maps to.
 func byClaim(shares map[string]int) core.ShareFunc {
-	return func(p core.ProcessInfo) (int, bool) {
+	return func(_ core.QueueID, p core.ProcessInfo) (int, bool) {
 		s, ok := shares[p.Claim]
 		return s, ok
 	}
@@ -222,6 +223,28 @@ func TestEngineSetShares(t *testing.T) {
 }
 
 // A backend that dropped its settings (a lease ran out) gets them again.
+// A ShareFunc whose answers change by themselves (a claim was allocated,
+// say) takes effect on Replan.
+func TestEngineReplan(t *testing.T) {
+	var mu sync.Mutex
+	share := 0
+	h := startEngine(t, func(core.QueueID, core.ProcessInfo) (int, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		return share, share > 0
+	})
+	a, b := h.add(1, "GPU-0", ""), h.add(2, "GPU-0", "")
+	time.Sleep(30 * time.Millisecond)
+	if n := len(h.calls()); n != 0 {
+		t.Fatalf("%d calls before any share is known", n)
+	}
+	mu.Lock()
+	share = 50
+	mu.Unlock()
+	h.e.Replan()
+	h.turns(map[core.QueueID]time.Duration{a: us(5000), b: us(5000)})
+}
+
 func TestEngineReappliesAfterReset(t *testing.T) {
 	h := startEngine(t, byClaim(map[string]int{"chatbot": 70, "report": 30}))
 	chat := h.add(1, "GPU-0", "chatbot")

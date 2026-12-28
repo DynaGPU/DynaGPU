@@ -13,7 +13,7 @@ Thanks for your interest. DynaGPU is at an early stage, so issues, test results 
 You need Go 1.22 or newer and `golangci-lint` v2.
 
 ```bash
-make          # build bin/dynagpu-agent and bin/dynagpu-nri-plugin
+make          # build bin/dynagpu-agent
 make test     # unit tests
 make lint     # go vet and golangci-lint
 make check    # all three, as CI runs them
@@ -26,6 +26,12 @@ git clone --depth 1 --branch 610.57.04 \
     https://github.com/NVIDIA/open-gpu-kernel-modules.git ~/open-gpu-kernel-modules
 make shim         # build shim/build/libdynagpu.so
 make shim-test    # its unit and end-to-end tests, against a fake driver: no GPU needed
+```
+
+The whole of DynaGPU can also be run in a throwaway [kind](https://kind.sigs.k8s.io) cluster with a fake GPU. It needs docker, kind 0.32 or newer, kubectl and helm, and takes about six minutes:
+
+```bash
+make cluster-test
 ```
 
 The fake driver only proves the shim's own logic. Tests that need a real GPU are in [`spike/`](spike/README.md) and do not run in CI. If your change touches the shim or the driver calls, run them on a GPU machine and say in the pull request which GPU and driver you used.

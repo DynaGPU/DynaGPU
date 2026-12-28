@@ -1,0 +1,95 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ include "dynagpu.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "dynagpu.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "dynagpu.selectorLabels" . | nindent 6 }}
+  updateStrategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        {{- include "dynagpu.labels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        # A changed configuration restarts the agent. GPU apps keep running:
+        # they go back to the GPU's normal turns for a moment.
+        checksum/config: {{ include "dynagpu.config" . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "dynagpu.name" . }}
+      # The agent must see the node's process IDs: that is how it tells which
+      # container an app's process belongs to.
+      hostPID: true
+      priorityClassName: {{ .Values.priorityClassName }}
+      terminationGracePeriodSeconds: 10
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: agent
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["--config", "/etc/dynagpu/agent.json"]
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          # Root, because the node's directories below belong to root. It
+          # needs no extra privilege beyond that.
+          securityContext:
+            runAsUser: 0
+            privileged: false
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/dynagpu
+              readOnly: true
+            - name: socket
+              mountPath: {{ .Values.hostPaths.socketDir }}
+            - name: shim
+              mountPath: {{ .Values.hostPaths.shimDir }}
+            - name: nri
+              mountPath: {{ .Values.hostPaths.nriDir }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "dynagpu.name" . }}
+        - name: socket
+          hostPath:
+            path: {{ .Values.hostPaths.socketDir }}
+            type: DirectoryOrCreate
+        - name: shim
+          hostPath:
+            path: {{ .Values.hostPaths.shimDir }}
+            type: DirectoryOrCreate
+        # Not "Directory": if NRI is turned off the agent should still start,
+        # and say so in its log, instead of the pod never starting.
+        - name: nri
+          hostPath:
+            path: {{ .Values.hostPaths.nriDir }}
+            type: DirectoryOrCreate

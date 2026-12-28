@@ -1,0 +1,33 @@
+# Asks for 40% of a GPU that has 70% and 30% given away already.
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata:
+  name: greedy-gpu
+spec:
+  spec:
+    devices:
+      requests:
+        - name: gpu
+          exactly:
+            deviceClassName: gpu.fake.dynagpu.io
+            capacity:
+              requests:
+                compute: "40"
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: greedy
+spec:
+  terminationGracePeriodSeconds: 1
+  resourceClaims:
+    - name: gpu
+      resourceClaimTemplateName: greedy-gpu
+  containers:
+    - name: app
+      image: dynagpu-e2e:e2e
+      imagePullPolicy: Never
+      command: ["sh", "-c", "(echo 'ctx 0'; sleep infinity) | /opt/fake/fakeapp"]
+      resources:
+        claims:
+          - name: gpu

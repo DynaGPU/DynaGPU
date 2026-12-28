@@ -10,9 +10,12 @@ import (
 	"time"
 )
 
-// ShareFunc says what share of a GPU's time a process was given. managed is
-// false for a process DynaGPU should leave alone.
-type ShareFunc func(ProcessInfo) (share int, managed bool)
+// ShareFunc says what share of a GPU's time a queue was given. managed is
+// false for a queue DynaGPU should leave alone.
+//
+// It is called while the engine holds its lock, so it must answer from
+// memory: no network calls. When its answers change, call Engine.Replan.
+type ShareFunc func(QueueID, ProcessInfo) (share int, managed bool)
 
 // EngineConfig configures an Engine. Zero fields take their defaults.
 type EngineConfig struct {
@@ -85,7 +88,7 @@ func NewEngine(b Backend, cfg EngineConfig) (*Engine, error) {
 		cfg.Planner = DefaultPlannerConfig()
 	}
 	if cfg.Shares == nil {
-		cfg.Shares = func(ProcessInfo) (int, bool) { return 0, false }
+		cfg.Shares = func(QueueID, ProcessInfo) (int, bool) { return 0, false }
 	}
 	if cfg.RetryMin == 0 {
 		cfg.RetryMin = time.Second
@@ -113,6 +116,15 @@ func NewEngine(b Backend, cfg EngineConfig) (*Engine, error) {
 func (e *Engine) SetShares(f ShareFunc) {
 	e.mu.Lock()
 	e.shares = f
+	e.reload = true
+	e.mu.Unlock()
+	e.poke()
+}
+
+// Replan works every GPU's turns out again. Call it when the answers of the
+// ShareFunc have changed.
+func (e *Engine) Replan() {
+	e.mu.Lock()
 	e.reload = true
 	e.mu.Unlock()
 	e.poke()
@@ -321,7 +333,7 @@ func (e *Engine) replan(gpu string, cfg PlannerConfig) {
 		if q.GPU != gpu {
 			continue
 		}
-		s.share, s.managed = e.shares(s.info)
+		s.share, s.managed = e.shares(q, s.info)
 		if s.managed && s.share <= 0 {
 			s.managed = false
 		}
