@@ -1,0 +1,11 @@
+{
+  "socket": "/run/dynagpu/agent.sock",
+  "lease": "1s",
+  "cycle": "10ms",
+  "minTurn": "5ms",
+  "shares": [
+    {"claim": "chatbot-gpu", "share": 70},
+    {"claim": "report-gpu", "share": 30}
+  ],
+  "defaultShare": 0
+}

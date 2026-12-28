@@ -16,7 +16,8 @@ func TestCoreImportsNoBackend(t *testing.T) {
 	}
 	checked := 0
 	for _, e := range entries {
-		if !strings.HasSuffix(e.Name(), ".go") {
+		// Tests may use the fake backend; the package itself may not.
+		if !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
 			continue
 		}
 		f, err := parser.ParseFile(token.NewFileSet(), e.Name(), nil, parser.ImportsOnly)

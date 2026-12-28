@@ -11,13 +11,12 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/DynaGPU/DynaGPU/pkg/version.Version=$(VERSION)
 OGKM    ?= $(HOME)/open-gpu-kernel-modules
 
-.PHONY: all build test lint shim shim-test spike check clean
+.PHONY: all build test lint shim shim-test spike check image cluster-test clean
 
 all: build
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o bin/dynagpu-agent ./cmd/agent
-	go build -ldflags "$(LDFLAGS)" -o bin/dynagpu-nri-plugin ./cmd/nri-plugin
 
 test:
 	go test -race ./...
@@ -37,6 +36,15 @@ spike:
 	$(MAKE) -C spike OGKM=$(OGKM) shim/libdynagpu_shim.so probe/agent_probe
 
 check: build test lint
+
+# The agent's container image, with the shim library inside.
+image:
+	docker build -t dynagpu-agent:$(VERSION) --build-arg VERSION=$(VERSION) .
+
+# DynaGPU in a real, throwaway kind cluster, with a fake GPU.
+# Needs docker, kind, kubectl and helm. See test/cluster/run.sh.
+cluster-test:
+	test/cluster/run.sh
 
 clean:
 	rm -rf bin

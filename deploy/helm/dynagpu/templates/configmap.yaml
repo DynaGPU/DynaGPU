@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "dynagpu.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "dynagpu.labels" . | nindent 4 }}
+data:
+  agent.json: |
+    {{- include "dynagpu.config" . | nindent 4 }}
