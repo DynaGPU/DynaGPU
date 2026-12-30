@@ -25,5 +25,11 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if .Values.metrics.enabled -}}
 {{- $_ := set $fixed "metricsAddr" (printf ":%d" (int .Values.metrics.port)) -}}
 {{- end -}}
+{{- if .Values.claimStatus.enabled -}}
+{{- if not .Values.claimStatus.drivers -}}
+{{- fail "claimStatus.enabled needs claimStatus.drivers: the DRA drivers whose GPUs carry shares, for example {gpu.nvidia.com}" -}}
+{{- end -}}
+{{- $_ := set $fixed "claimStatus" true -}}
+{{- end -}}
 {{- merge $fixed (deepCopy .Values.config) | toPrettyJson -}}
 {{- end -}}

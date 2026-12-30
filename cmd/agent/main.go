@@ -84,6 +84,7 @@ type options struct {
 	reload     <-chan struct{}      // read the configuration again
 	status     <-chan struct{}      // log the current plan
 	onListen   func(net.Addr)       // told where metrics and status are served
+	claimEvery time.Duration        // how often claims are looked at; default 2s
 	log        *slog.Logger
 }
 
@@ -140,9 +141,20 @@ func run(ctx context.Context, o options) error {
 	done := make(chan error, 2)
 	go func() { done <- engine.Run(ctx) }()
 	if kc != nil {
-		// Not on a node that is not enforcing: there, no container is touched.
-		if _, err := backend.Probe(ctx); err == nil {
-			go kc.run(ctx, engine.Replan, done)
+		// On a node that is not enforcing, no container is touched. The
+		// cluster is still watched there if claims are to be told so.
+		_, err := backend.Probe(ctx)
+		if err == nil || cfg.ClaimStatus {
+			go kc.run(ctx, engine.Replan, done, err == nil)
+		}
+		if cfg.ClaimStatus {
+			w := newClaimWriter(kc.state, src.Report, o.log)
+			if o.claimEvery != 0 {
+				w.every = o.claimEvery
+			}
+			wrote := make(chan struct{})
+			go func() { w.run(ctx); close(wrote) }()
+			defer func() { cancel(); <-wrote }() // let it say the agent has stopped
 		}
 	}
 	for {
@@ -170,7 +182,7 @@ func run(ctx context.Context, o options) error {
 			}
 			if next.Socket != cfg.Socket || next.Lease != cfg.Lease || next.Cycle != cfg.Cycle ||
 				next.MinTurn != cfg.MinTurn || next.AllowUntestedDriver != cfg.AllowUntestedDriver ||
-				next.DriverVersionPath != cfg.DriverVersionPath || next.MetricsAddr != cfg.MetricsAddr {
+				next.DriverVersionPath != cfg.DriverVersionPath || next.MetricsAddr != cfg.MetricsAddr || next.ClaimStatus != cfg.ClaimStatus {
 				o.log.Warn("only the shares are reloaded; restart the agent for the other settings")
 			}
 			engine.SetShares(next.ShareFunc())

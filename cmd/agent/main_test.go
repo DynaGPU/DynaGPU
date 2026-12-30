@@ -82,8 +82,8 @@ func (a *testAgent) start() {
 	a.http = make(chan string, 1)
 	opts := options{configPath: a.config, reload: a.reload, status: a.status,
 		kube: a.kube, procRoot: filepath.Join(a.dir, "proc"),
-		onListen: func(addr net.Addr) { a.http <- addr.String() },
-		log:      slog.New(slog.NewTextHandler(io.MultiWriter(a.log), &slog.HandlerOptions{Level: slog.LevelDebug}))}
+		onListen: func(addr net.Addr) { a.http <- addr.String() }, claimEvery: 5 * time.Millisecond,
+		log: slog.New(slog.NewTextHandler(io.MultiWriter(a.log), &slog.HandlerOptions{Level: slog.LevelDebug}))}
 	go func() { a.done <- run(ctx, opts) }()
 	a.t.Cleanup(func() { _ = a.stop() })
 }

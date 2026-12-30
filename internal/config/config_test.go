@@ -182,3 +182,12 @@ func TestMetricsAddr(t *testing.T) {
 		t.Errorf("default metricsAddr %q, want none: %v", c.MetricsAddr, err)
 	}
 }
+
+func TestClaimStatus(t *testing.T) {
+	if c, err := Parse([]byte(`{"shareSource": "kubernetes", "claimStatus": true}`)); err != nil || !c.ClaimStatus {
+		t.Errorf("with kubernetes: %+v, %v", c, err)
+	}
+	if _, err := Parse([]byte(`{"claimStatus": true}`)); err == nil {
+		t.Error("claimStatus was accepted with shares from the file")
+	}
+}

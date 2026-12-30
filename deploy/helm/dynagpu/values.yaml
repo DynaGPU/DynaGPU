@@ -41,6 +41,16 @@ metrics:
     interval: 15s
     labels: {}
 
+# Writes into each claim's status whether its share is in force on the node,
+# as the condition dynagpu.io/TimeShare on the claim's GPU. Off by default:
+# without it the agent only reads from the cluster.
+claimStatus:
+  enabled: false
+  # The DRA drivers whose GPUs carry shares, for example [gpu.nvidia.com].
+  # Kubernetes lets the agent write only about devices of the drivers named
+  # here, and only in claims given to its own node.
+  drivers: []
+
 # Directories on the node. The agent sees each under the same path.
 hostPaths:
   # Holds the socket GPU apps connect to. Mounted read-only into them.

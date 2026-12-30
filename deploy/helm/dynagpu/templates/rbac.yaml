@@ -6,7 +6,12 @@ metadata:
   labels:
     {{- include "dynagpu.labels" . | nindent 4 }}
 ---
-# The agent only reads: the pods on its node, and the claims they use.
+# The agent reads the pods on its node and the claims they use.
+{{- if .Values.claimStatus.enabled }}
+# With claimStatus it also writes one condition into those claims' status.
+{{- else }}
+# It writes nothing.
+{{- end }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -20,6 +25,17 @@ rules:
   - apiGroups: ["resource.k8s.io"]
     resources: ["resourceclaims"]
     verbs: ["get"]
+  {{- if .Values.claimStatus.enabled }}
+  - apiGroups: ["resource.k8s.io"]
+    resources: ["resourceclaims/status"]
+    verbs: ["patch"]
+  # Where Kubernetes checks status writes per driver, this narrows the rule
+  # above to these drivers' devices, in claims given to the agent's own node.
+  - apiGroups: ["resource.k8s.io"]
+    resources: ["resourceclaims/driver"]
+    resourceNames: {{ toJson .Values.claimStatus.drivers }}
+    verbs: ["associated-node:patch"]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
