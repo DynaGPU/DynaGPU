@@ -40,11 +40,16 @@ type harness struct {
 
 func startEngine(t *testing.T, shares core.ShareFunc) *harness {
 	t.Helper()
-	b := fake.New()
-	e, err := core.NewEngine(b, core.EngineConfig{
-		Shares: shares, RetryMin: 20 * time.Millisecond, RetryMax: 80 * time.Millisecond,
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-	})
+	return startEngineWith(t, fake.New(), core.EngineConfig{Shares: shares})
+}
+
+func startEngineWith(t *testing.T, b *fake.Backend, cfg core.EngineConfig) *harness {
+	t.Helper()
+	cfg.RetryMin, cfg.RetryMax = 20*time.Millisecond, 80*time.Millisecond
+	if cfg.Logger == nil {
+		cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	e, err := core.NewEngine(b, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -104,19 +104,19 @@ func run(ctx context.Context, o options) error {
 	if err != nil {
 		return err
 	}
-	shares := cfg.ShareFunc()
+	shares, groups := cfg.ShareFunc(), core.GroupFunc(fileGroup)
 	src := &status.Source{Version: version.Version, Backend: backend.Name(), Identify: fileIdentity}
 	var kc *cluster
 	if cfg.ShareSource == config.SourceKubernetes {
 		if kc, err = newCluster(cfg, &o); err != nil {
 			return err
 		}
-		shares = kc.share
+		shares, groups = kc.share, kc.group
 		src.Node, src.Identify = kc.node, kc.identity
 	}
 	meter := metrics.New(src.Report)
 	engine, err := core.NewEngine(backend, core.EngineConfig{
-		Planner: cfg.Planner(), Shares: shares, Observer: meter, Logger: o.log,
+		Planner: cfg.Planner(), Shares: shares, Groups: groups, Gang: cfg.Gang(), Observer: meter, Logger: o.log,
 	})
 	if err != nil {
 		return err
@@ -182,7 +182,8 @@ func run(ctx context.Context, o options) error {
 			}
 			if next.Socket != cfg.Socket || next.Lease != cfg.Lease || next.Cycle != cfg.Cycle ||
 				next.MinTurn != cfg.MinTurn || next.AllowUntestedDriver != cfg.AllowUntestedDriver ||
-				next.DriverVersionPath != cfg.DriverVersionPath || next.MetricsAddr != cfg.MetricsAddr || next.ClaimStatus != cfg.ClaimStatus {
+				next.DriverVersionPath != cfg.DriverVersionPath || next.MetricsAddr != cfg.MetricsAddr || next.MultiGPU != cfg.MultiGPU ||
+				next.MultiGPUWindow != cfg.MultiGPUWindow || next.ClaimStatus != cfg.ClaimStatus {
 				o.log.Warn("only the shares are reloaded; restart the agent for the other settings")
 			}
 			engine.SetShares(next.ShareFunc())
@@ -198,6 +199,19 @@ func run(ctx context.Context, o options) error {
 func fileIdentity(_ core.QueueID, p core.ProcessInfo) status.Identity {
 	return status.Identity{Pod: p.Pod, Container: p.Container, Claim: p.Claim,
 		Reason: "no rule in the configuration file selects it"}
+}
+
+// fileGroup says which app a process is part of when the shares come from
+// the configuration file: the processes that name the same claim, or else
+// the same pod and container. A process that names neither is by itself.
+func fileGroup(_ core.QueueID, p core.ProcessInfo) string {
+	switch {
+	case p.Claim != "":
+		return "claim/" + p.Claim
+	case p.Pod != "":
+		return "pod/" + p.Pod + "/" + p.Container
+	}
+	return ""
 }
 
 func logStatus(log *slog.Logger, gpus []core.GPUStatus) {

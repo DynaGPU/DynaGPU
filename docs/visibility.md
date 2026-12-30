@@ -93,6 +93,7 @@ Per GPU, with the label `gpu`:
 | `dynagpu_gpu_requested_share` | Sum of the shares of the managed apps. Over 100 means overcommitted |
 | `dynagpu_gpu_overcommitted` | 1 if the shares add up to more than 100 |
 | `dynagpu_gpu_queues{managed}` | App processes on the GPU, managed and not |
+| `dynagpu_gpu_round_seconds` | How long one round of slots takes, on a GPU where [apps that use several GPUs](multi-gpu.md) are switched together. 0 elsewhere |
 
 Per app process on a GPU, with the labels `gpu`, `namespace`, `pod`, `container`, `claim` and `pid`:
 
@@ -104,12 +105,14 @@ Per app process on a GPU, with the labels `gpu`, `namespace`, `pod`, `container`
 | `dynagpu_queue_turn_seconds` | The turn length the plan gives it |
 | `dynagpu_queue_applied_turn_seconds` | The turn length in force. 0 means the app's own |
 | `dynagpu_queue_enforced` | 1 if the turn in force is the planned one |
+| `dynagpu_queue_multi_gpu` | 1 if the app has a share on several GPUs |
+| `dynagpu_queue_slot_seconds` | How long in each round the app is let on the GPU, on a GPU with slots. 0 elsewhere |
 
 Counters, since the agent started:
 
 | Metric | Meaning |
 | --- | --- |
-| `dynagpu_control_calls_total{op, result}` | Settings sent to apps. `op` is `set-timeslice` or `clear-timeslice`; `result` is `ok` or `error` |
+| `dynagpu_control_calls_total{op, result}` | Settings sent to apps. `op` is `set-timeslice`, `clear-timeslice`, or `pause` and `resume` for the slots of multi-GPU apps; `result` is `ok` or `error` |
 | `dynagpu_control_call_duration_seconds{op}` | Histogram of how long an app took to apply a setting, as the agent saw it. Normally under a millisecond; a driver call can now and then take up to about 200 ms ([week 2, E8](../spike/results/week2.md)) |
 | `dynagpu_queue_events_total{event}` | `added`: an app started using a GPU. `removed`: it stopped. `reset`: it dropped its settings because its safety lease ran out |
 

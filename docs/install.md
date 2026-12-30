@@ -63,7 +63,7 @@ Pods that were already running when you installed DynaGPU are not changed. They 
 | `image.repository`, `image.tag` | `ghcr.io/dynagpu/dynagpu-agent`, the chart's version | The agent's image |
 | `nodeSelector` | none | Which nodes run the agent. Set it to your GPU nodes |
 | `tolerations` | tolerates the `nvidia.com/gpu` taint | |
-| `config` | none | Extra keys for the agent's file, from [Running the Node Agent](agent.md#configuration-file): `cycle`, `minTurn`, `lease`, `capacityName`, `allowUntestedDriver` |
+| `config` | none | Extra keys for the agent's file, from [Running the Node Agent](agent.md#configuration-file): `cycle`, `minTurn`, `lease`, `capacityName`, `allowUntestedDriver`, `multiGPU` |
 | `metrics.enabled`, `metrics.port` | `true`, `9494` | Serve metrics and status on this port of the agent's pod. More values in [Scraping](visibility.md#scraping) |
 | `claimStatus.enabled`, `claimStatus.drivers` | `false`, none | Write whether each claim's share is in force into the claim's status, for GPUs of these DRA drivers. See [In the claim's status](visibility.md#in-the-claims-status) |
 | `hostPaths.socketDir` | `/run/dynagpu` | Node directory for the agent's socket |

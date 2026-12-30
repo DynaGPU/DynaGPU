@@ -66,6 +66,14 @@ type Config struct {
 	// DriverVersionPath overrides where the driver version is read from.
 	DriverVersionPath string `json:"driverVersionPath,omitempty"`
 
+	// MultiGPU says what to do about an app with a share on several GPUs:
+	// "warn" (the default) leaves each GPU to take turns on its own and
+	// says so; "align" switches the app on all its GPUs together.
+	MultiGPU string `json:"multiGPU,omitempty"`
+	// MultiGPUWindow is how long one round of slots takes with "align".
+	// Default 100ms.
+	MultiGPUWindow Duration `json:"multiGPUWindow,omitempty"`
+
 	// MetricsAddr is the address, such as ":9494" or "127.0.0.1:9494",
 	// where the agent serves its metrics and its status. Default: not
 	// served.
@@ -138,6 +146,17 @@ func Parse(b []byte) (*Config, error) {
 	return &c, nil
 }
 
+// What to do about apps on several GPUs.
+const (
+	MultiGPUWarn  = "warn"
+	MultiGPUAlign = "align"
+)
+
+// Gang returns the multi-GPU rules as the engine takes them.
+func (c *Config) Gang() core.GangConfig {
+	return core.GangConfig{Align: c.MultiGPU == MultiGPUAlign, Window: time.Duration(c.MultiGPUWindow)}
+}
+
 // Share sources.
 const (
 	SourceFile       = "file"
@@ -183,6 +202,16 @@ func (c *Config) validate() error {
 		if _, port, err := net.SplitHostPort(c.MetricsAddr); err != nil || port == "" {
 			return fmt.Errorf(`metricsAddr %q: must be an address such as ":9494" or "127.0.0.1:9494"`, c.MetricsAddr)
 		}
+	}
+	switch c.MultiGPU {
+	case "":
+		c.MultiGPU = MultiGPUWarn
+	case MultiGPUWarn, MultiGPUAlign:
+	default:
+		return fmt.Errorf(`multiGPU %q: must be "warn" or "align"`, c.MultiGPU)
+	}
+	if w := time.Duration(c.MultiGPUWindow); w != 0 && (w < core.DefaultGangMinSlot || w > 10*time.Second) {
+		return fmt.Errorf("multiGPUWindow %v: must be from %v to 10s", w, core.DefaultGangMinSlot)
 	}
 	if c.Lease < 0 || c.Cycle < 0 || c.MinTurn < 0 {
 		return errors.New("durations must not be negative")

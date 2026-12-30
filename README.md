@@ -322,7 +322,7 @@ DynaGPU is built to **fail open**: if anything goes wrong, your GPU goes back to
 - **Apps take turns; they don't run at the exact same moment.** Two small apps that could run side by side may get a bit less total work done than they would in a shared workspace. DynaGPU trades that for crash isolation and promises that hold.
 - **Switching costs some GPU time.** On an L40S, 1 ms turns lost 10–13% of total throughput and 5 ms turns about 4%. That's why turns stay at 5 ms or longer.
 - **Limits are measured in GPU time, not work.** An app capped at 40% gets 40% of the GPU's time. If it runs alone, it may do a few percent more work in that time, because a GPU that is paused part of the time stays cooler and runs at a higher clock ([week-3 results](spike/results/week3.md#e9-hard-caps)).
-- **Apps that use several GPUs must switch on all of them together.** If each GPU takes turns on its own clock, a 2-GPU training job with a 70% share ran at only 35% of its speed. With turns lined up across GPUs, it ran at 70% ([week-3 results](spike/results/week3.md#e11-nccl)). DynaGPU schedules such apps as a group.
+- **Apps that use several GPUs must switch on all of them together.** If each GPU takes turns on its own clock, a 2-GPU training job with a 70% share ran at only 35% of its speed. With turns lined up across GPUs, it ran at 70% ([week-3 results](spike/results/week3.md#e11-nccl)). DynaGPU can schedule such apps as a group ([Apps That Use Several GPUs](docs/multi-gpu.md)); that part is off by default until it has run on real GPUs.
 - **Pausing an app takes about 0.4 ms,** so an urgent request waits about 1 ms for the GPU instead of the usual few microseconds.
 - **Memory doesn't take turns.** A paused app keeps its memory, so all apps on a GPU must fit in memory together.
 - **DynaGPU relies on driver controls that aren't officially documented.** It ships with a list of tested driver versions and switches itself off safely on anything else.
@@ -345,7 +345,7 @@ How to install it, and how to try it without a GPU: [Installing DynaGPU on Kuber
 | 1. First release | Node agent, helper and NRI plugin, with guaranteed shares | Built. Passes in a test cluster with a fake GPU; not yet tested on a real GPU |
 | 2. Limits and priority | Hard limits per time window and instant pausing for urgent work | Planned |
 | 3. Visibility | Metrics, a ready-made dashboard and the command-line tool | Metrics, dashboard and `dgctl` built for shares, with a fake GPU. Measured GPU time waits for phase 2 |
-| 4. Multi-GPU and standards | Switch multi-GPU apps on all their GPUs together (tested on 2 GPUs), and propose a standard `compute` capacity for DRA | Planned |
+| 4. Multi-GPU and standards | Switch multi-GPU apps on all their GPUs together (tested on 2 GPUs), and propose a standard `compute` capacity for DRA | Switching together is built and off by default ([how](docs/multi-gpu.md)); tested with a fake driver, not yet on a real GPU. The proposal is not written |
 
 ## Glossary
 

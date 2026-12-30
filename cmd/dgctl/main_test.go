@@ -152,3 +152,50 @@ func TestUsage(t *testing.T) {
 		t.Errorf("help: exit %d, %q", code, out)
 	}
 }
+
+// A job on two GPUs, as dgctl shows it when it is switched on both
+// together, and when it is not.
+func TestStatusMultiGPU(t *testing.T) {
+	job := status.Identity{Pod: "train", Claim: "train-gpu"}
+	r := status.Report{Version: "v0.1.0", Backend: "nvidia", Enforcing: true, Level: "full", GPUs: []status.GPU{
+		{GPU: "GPU-0", CycleMicros: 16667, TotalShare: 100, Aligned: true, RoundMicros: 100000, SlotWeight: 100, Queues: []status.Queue{
+			{PID: 1, Identity: job, Managed: true, Share: 70, WantMicros: 11667, AppliedMicros: 11667, MultiGPU: true, SlotMicros: 70000},
+			{PID: 3, Identity: status.Identity{Pod: "other"}, Managed: true, Share: 30, WantMicros: 5000, AppliedMicros: 5000, SlotMicros: 30000}}},
+		{GPU: "GPU-1", CycleMicros: 10000, TotalShare: 70, Aligned: true, RoundMicros: 100000, SlotWeight: 100, Queues: []status.Queue{
+			{PID: 2, Identity: job, Managed: true, Share: 70, WantMicros: 10000, AppliedMicros: 10000, MultiGPU: true, SlotMicros: 70000}}},
+	}}
+	code, out, _ := dgctl("status", "-addr", serve(t, func() status.Report { return r }))
+	for _, want := range []string{
+		"apps that use several GPUs are switched on them together, in rounds of 100ms",
+		"train  -          train-gpu  1    70     70.0%      11.667ms  11.667ms  ok, 70ms on all its GPUs at once",
+		"other  -          -          3    30     30.0%      5ms       5ms       ok",
+		"train  -          train-gpu  2    70     70.0%      10ms  10ms      ok, 70ms on all its GPUs at once",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if code != 0 {
+		t.Errorf("exit %d", code)
+	}
+
+	// Not switched together: the turn is in force, but that is not the
+	// whole story.
+	for i := range r.GPUs {
+		r.GPUs[i].Aligned, r.GPUs[i].RoundMicros = false, 0
+		for j := range r.GPUs[i].Queues {
+			r.GPUs[i].Queues[j].SlotMicros = 0
+		}
+	}
+	_, out, _ = dgctl("status", "-addr", serve(t, func() status.Report { return r }))
+	if !strings.Contains(out, "turn ok, but its GPUs switch apart: see multiGPU") || strings.Contains(out, "switched on them together") {
+		t.Errorf("not aligned:\n%s", out)
+	}
+
+	// The slots stand for more than 100.
+	r.GPUs[0].Aligned, r.GPUs[0].RoundMicros, r.GPUs[0].SlotWeight = true, 100000, 150
+	_, out, _ = dgctl("status", "-addr", serve(t, func() status.Report { return r }))
+	if !strings.Contains(out, "the slots stand for 150: OVER 100") {
+		t.Errorf("overcommitted slots:\n%s", out)
+	}
+}

@@ -94,3 +94,23 @@ func TestReportDefaultIdentity(t *testing.T) {
 		t.Errorf("identity %+v, want %+v", got, want)
 	}
 }
+
+// On a GPU with slots, what an app is promised goes by its slot.
+func TestGuaranteedWithSlots(t *testing.T) {
+	g := GPU{CycleMicros: 20000, RoundMicros: 100000, Aligned: true, Queues: []Queue{
+		{Managed: true, MultiGPU: true, WantMicros: 10000, SlotMicros: 60000},
+		{Managed: true, WantMicros: 5000, SlotMicros: 40000},
+		{Managed: true, WantMicros: 15000, SlotMicros: 40000},
+		{},
+	}}
+	for i, want := range []float64{0.6, 0.1, 0.3, 0} {
+		if got := g.Guaranteed(g.Queues[i]); got < want-1e-9 || got > want+1e-9 {
+			t.Errorf("queue %d: %.3f, want %.3f", i, got, want)
+		}
+	}
+	// No slots needed: by turn length, as on any GPU.
+	g.RoundMicros = 0
+	if got := g.Guaranteed(g.Queues[0]); got != 0.5 {
+		t.Errorf("without slots: %.3f, want 0.5", got)
+	}
+}

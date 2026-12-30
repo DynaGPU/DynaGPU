@@ -26,6 +26,12 @@ type EngineConfig struct {
 	// RetryMax. Defaults 1 s and 30 s.
 	RetryMin, RetryMax time.Duration
 
+	// Groups says which app a queue belongs to, and Gang what to do about
+	// an app that uses several GPUs. Default: every process is its own app,
+	// and such apps are only warned about. See gang.go.
+	Groups GroupFunc
+	Gang   GangConfig
+
 	// Observer is told what the engine does, for metrics. Default: nobody.
 	Observer Observer
 
@@ -46,7 +52,8 @@ type Observer interface {
 	QueueEvent(ev Event)
 	// ControlCall is called after every setting sent to the backend: which
 	// one (OpSetTimeslice, ...), how long the backend took, and whether it
-	// failed.
+	// failed. OpPause and OpResume come from another goroutine than the
+	// rest, so it must be safe to call from several.
 	ControlCall(op string, q QueueID, took time.Duration, err error)
 }
 
@@ -67,6 +74,17 @@ type QueueStatus struct {
 	Want, Applied time.Duration
 	// Err is why the last try to apply Want failed, if it did.
 	Err error
+
+	// Group is the app the queue belongs to, "" for the process by itself.
+	Group string
+	// MultiGPU is true when the app has managed queues on several GPUs.
+	MultiGPU bool
+	// Slot is how long in each round the queue is let on the GPU, on a GPU
+	// with slots (GPUStatus.Round is not zero). For a multi-GPU app that is
+	// its own slot, which it has on all its GPUs at once. For an app on
+	// one GPU it is the rest of the round, which it shares with the other
+	// such apps by turn length. Zero when there are no slots.
+	Slot time.Duration
 }
 
 // GPUStatus is the plan for one GPU.
@@ -76,7 +94,14 @@ type GPUStatus struct {
 	TotalShare    int
 	Overcommitted bool
 	Clamped       bool
-	Queues        []QueueStatus // sorted by process
+	// Aligned is true when the GPU carries a multi-GPU app that is switched
+	// on all its GPUs together. Round is then how long one round of slots
+	// takes, zero when no slots are needed, and SlotWeight what the slots
+	// stand for, added up: over 100, no app gets its full share.
+	Aligned    bool
+	Round      time.Duration
+	SlotWeight int
+	Queues     []QueueStatus // sorted by process
 }
 
 // Engine keeps every GPU's queues at the turn lengths their shares call
@@ -96,12 +121,18 @@ type Engine struct {
 	// The level the backend enforces at, once Run has probed it.
 	level     Level
 	enforcing bool
+	// Apps on several GPUs: the current slots, who runs them (nil when
+	// they are only warned about), and which were warned about.
+	gangs  *gangPlan
+	runner *gangRunner
+	warned map[string]bool
 
 	wake chan struct{} // the inbox or the shares changed
 }
 
 type queueState struct {
 	info     ProcessInfo
+	group    string
 	managed  bool
 	share    int
 	want     time.Duration
@@ -134,12 +165,25 @@ func NewEngine(b Backend, cfg EngineConfig) (*Engine, error) {
 	if cfg.Observer == nil {
 		cfg.Observer = noObserver{}
 	}
+	if cfg.Groups == nil {
+		cfg.Groups = func(QueueID, ProcessInfo) string { return "" }
+	}
+	if cfg.Gang.Window == 0 {
+		cfg.Gang.Window = DefaultGangWindow
+	}
+	if cfg.Gang.MinSlot == 0 {
+		cfg.Gang.MinSlot = DefaultGangMinSlot
+	}
+	if cfg.Gang.MinSlot < 0 || cfg.Gang.Window < cfg.Gang.MinSlot {
+		return nil, fmt.Errorf("multi-GPU window %v with slots of at least %v: need 0 < MinSlot <= Window",
+			cfg.Gang.Window, cfg.Gang.MinSlot)
+	}
 	if _, err := cfg.Planner.Plan(nil); err != nil {
 		return nil, err
 	}
 	return &Engine{
 		backend: b, cfg: cfg, log: cfg.Logger, shares: cfg.Shares,
-		queues: map[QueueID]*queueState{}, plans: map[string]Plan{},
+		queues: map[QueueID]*queueState{}, plans: map[string]Plan{}, warned: map[string]bool{},
 		wake: make(chan struct{}, 1),
 	}, nil
 }
@@ -218,6 +262,29 @@ func (e *Engine) Run(ctx context.Context) error {
 
 	bctx, stopBackend := context.WithCancel(ctx)
 	defer stopBackend()
+	if e.cfg.Gang.Align {
+		if caps.PauseResume {
+			runner := newGangRunner(e.backend, e.cfg.Observer, e.log)
+			e.mu.Lock()
+			e.runner = runner
+			e.mu.Unlock()
+			// It stops before the backend does: the backend then resumes
+			// whatever is paused.
+			gctx, stopRunner := context.WithCancel(ctx)
+			ran := make(chan struct{})
+			go func() { runner.run(gctx); close(ran) }()
+			defer func() {
+				stopRunner()
+				<-ran
+				e.mu.Lock()
+				e.runner, e.gangs = nil, nil
+				e.mu.Unlock()
+			}()
+		} else {
+			e.log.Warn("this backend cannot pause apps: apps on several GPUs are not switched on them together",
+				"backend", e.backend.Name())
+		}
+	}
 	backendDone := make(chan error, 1)
 	go func() {
 		backendDone <- e.backend.Run(bctx, func(ev Event) {
@@ -272,7 +339,7 @@ func (e *Engine) step(ctx context.Context, plan PlannerConfig) time.Time {
 		e.cfg.Observer.QueueEvent(ev)
 		switch ev := ev.(type) {
 		case QueueAdded:
-			e.queues[ev.Queue] = &queueState{info: ev.Process}
+			e.queues[ev.Queue] = &queueState{info: ev.Process, group: e.cfg.Groups(ev.Queue, ev.Process)}
 			dirty[ev.Queue.GPU] = true
 			e.log.Info("queue added", "queue", ev.Queue.String(), "pid", ev.Process.PID,
 				"pod", ev.Process.Pod, "container", ev.Process.Container, "claim", ev.Process.Claim)
@@ -286,6 +353,9 @@ func (e *Engine) step(ctx context.Context, plan PlannerConfig) time.Time {
 			if s := e.queues[ev.Queue]; s != nil {
 				// Whatever was applied is gone: apply it again now.
 				s.applied, s.failures, s.nextTry, s.err = 0, 0, time.Time{}, nil
+				if e.runner != nil {
+					e.runner.reset(ev.Queue)
+				}
 				e.log.Warn("queue lost its settings, applying them again", "queue", ev.Queue.String())
 			}
 		}
@@ -293,8 +363,9 @@ func (e *Engine) step(ctx context.Context, plan PlannerConfig) time.Time {
 	e.inbox = nil
 	if e.reload {
 		e.reload = false
-		for q := range e.queues {
+		for q, s := range e.queues {
 			dirty[q.GPU] = true
+			s.group = e.cfg.Groups(q, s.info)
 		}
 		for gpu := range e.plans {
 			dirty[gpu] = true
@@ -302,6 +373,9 @@ func (e *Engine) step(ctx context.Context, plan PlannerConfig) time.Time {
 	}
 	for gpu := range dirty {
 		e.replan(gpu, plan)
+	}
+	if len(dirty) > 0 {
+		e.replanGangs()
 	}
 
 	// What has to change now.
@@ -440,6 +514,54 @@ func (e *Engine) replan(gpu string, cfg PlannerConfig) {
 	}
 }
 
+// replanGangs works out again which apps use several GPUs, and their
+// slots. Called with e.mu held.
+func (e *Engine) replanGangs() {
+	var in []gangQueue
+	live := map[QueueID]bool{}
+	for q, s := range e.queues {
+		live[q] = true
+		if s.managed {
+			in = append(in, gangQueue{q: q, group: s.group, share: s.share})
+		}
+	}
+	sort.Slice(in, func(i, j int) bool { return in[i].q.String() < in[j].q.String() })
+	p := planGangs(in, e.cfg.Gang)
+	changed := !p.same(e.gangs)
+	e.gangs = p
+	if e.runner != nil {
+		e.runner.set(p, live)
+	}
+
+	seen := map[string]bool{}
+	if p != nil {
+		for _, set := range p.sets {
+			for _, g := range set.gangs {
+				seen[g] = true
+				if e.runner == nil && !e.warned[g] {
+					e.warned[g] = true
+					e.log.Warn("app uses several GPUs, and each GPU takes turns on its own: "+
+						"work that needs all of them at once can run far below its share", "app", g, "gpus", set.gpus)
+				}
+			}
+			if !changed || e.runner == nil {
+				continue
+			}
+			e.log.Info("multi-GPU apps are switched on their GPUs together", "gpus", set.gpus,
+				"apps", set.gangs, "slots", len(set.slots), "round", set.round)
+			if set.weight > 100 {
+				e.log.Warn("the slots of these GPUs stand for more than 100: every app on them gets less than its share",
+					"gpus", set.gpus, "total", set.weight)
+			}
+		}
+	}
+	for g := range e.warned {
+		if !seen[g] {
+			delete(e.warned, g)
+		}
+	}
+}
+
 // Snapshot returns the current plan and state of every GPU, sorted by GPU.
 func (e *Engine) Snapshot() []GPUStatus {
 	e.mu.Lock()
@@ -451,10 +573,26 @@ func (e *Engine) Snapshot() []GPUStatus {
 			p := e.plans[q.GPU]
 			g = &GPUStatus{GPU: q.GPU, Cycle: p.Cycle, TotalShare: p.TotalShare,
 				Overcommitted: p.Overcommitted, Clamped: p.Clamped}
+			if e.gangs != nil && e.runner != nil {
+				if set := e.gangs.gpus[q.GPU]; set != nil {
+					g.Aligned, g.Round, g.SlotWeight = true, set.round, set.weight
+				}
+			}
 			byGPU[q.GPU] = g
 		}
-		g.Queues = append(g.Queues, QueueStatus{Queue: q, Process: s.info, Managed: s.managed,
-			Share: s.share, Want: s.want, Applied: s.applied, Err: s.err})
+		st := QueueStatus{Queue: q, Process: s.info, Managed: s.managed,
+			Share: s.share, Want: s.want, Applied: s.applied, Err: s.err, Group: s.group}
+		if e.gangs != nil && s.managed {
+			slot, gang := e.gangs.gangs[s.group]
+			st.MultiGPU = gang
+			if !gang {
+				slot = e.gangs.open[q.GPU]
+			}
+			if e.runner != nil {
+				st.Slot = slot
+			}
+		}
+		g.Queues = append(g.Queues, st)
 	}
 	out := make([]GPUStatus, 0, len(byGPU))
 	for _, g := range byGPU {
