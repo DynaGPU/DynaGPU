@@ -222,8 +222,9 @@ func (e *Engine) poke() {
 	}
 }
 
-// Run enforces shares until ctx is done. When it returns, every queue is
-// back on the GPU's default turns.
+// Run enforces shares until ctx is done. When it returns, the backend has
+// let go of every queue: see Backend.Run for how soon each is back on the
+// turns it had.
 //
 // It returns an error wrapping ErrUnsupported, without enforcing anything,
 // if the backend cannot set turn lengths on this node: an unknown driver

@@ -136,8 +136,13 @@ type Backend interface {
 	// nothing rather than guess.
 	Probe(ctx context.Context) (Capabilities, error)
 
-	// Run serves until ctx is done, reporting queues through sink. When Run
-	// returns, every queue is back on the GPU's default turns.
+	// Run serves until ctx is done, reporting queues through sink. Before
+	// Run returns it lets go of every queue, so that each goes back to the
+	// turns it had and runs if it was paused. That happens at once in a
+	// backend that holds the settings itself. Where the app's side holds
+	// them, as with NVIDIA, it happens a moment after Run returns, when
+	// the app sees that the backend is gone, and at the latest when its
+	// safety lease runs out.
 	//
 	// sink is called from the backend's own goroutines, in order for any one
 	// process. It must return quickly and must not call the backend itself:
