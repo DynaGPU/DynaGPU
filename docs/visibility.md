@@ -1,6 +1,6 @@
 # Seeing What DynaGPU Is Doing
 
-_Written 2026-12-28. Covers the first part of Stage 7 of [the plan](plan.md): metrics, a dashboard and `dgctl`. Tested against a fake driver and in a kind cluster with a fake GPU; not yet run on a real GPU._
+_Written 2026-12-28, claim status added 2026-12-30. Covers Stage 7 of [the plan](plan.md): metrics, a dashboard, `dgctl` and the claim's status. Tested against a fake driver and in a kind cluster with a fake GPU; not yet run on a real GPU._
 
 ## Summary
 
@@ -9,6 +9,8 @@ The node agent can tell you what it is enforcing, in three forms that are made f
 - **`dgctl status`**, a table for people.
 - **`/metrics`**, for Prometheus, with a ready-made Grafana dashboard.
 - **`/status`**, the same as JSON.
+
+A fourth form is for the owner of a pod, who has no access to the node: the agent can write whether a claim's share is in force into [the claim's own status](#in-the-claims-status). It is off by default, because it is the only thing that makes the agent write to the cluster.
 
 All three show **what the agent set**: each app's share, the turn length the plan gives it, and whether that turn is in force. They do **not** yet show how much GPU time an app actually used. That needs per-app accounting, which comes with limits and priority ([Stage 6](plan.md)).
 
@@ -197,7 +199,42 @@ A test checks that every metric the dashboard asks for is one the agent publishe
 
 When the node is not enforcing, `enforcing` is false and `reason` says why. A queue that is left alone has `reason`; one whose turn cannot be set has `error`. Fields may be added; none of this is a stable API before the first release.
 
+## In the claim's status
+
+With `claimStatus` on, the agent sets one condition, `dynagpu.io/TimeShare`, on the GPU of every claim on its node that holds a share. Anyone who can read the claim can read it:
+
+```console
+$ kubectl get resourceclaim support-chatbot-gpu-f8xkk -o jsonpath='{.status.devices[*].conditions}'
+[{"type":"dynagpu.io/TimeShare","status":"True","reason":"Enforced",
+  "message":"level full; share 70: a turn of 11.667ms in a cycle of 16.667ms on GPU-fake-0, 70.0% of its time when every app is busy", ...}]
+```
+
+| Status | Reason | Meaning |
+| --- | --- | --- |
+| `True` | `Enforced` | Every GPU process of the claim has the turn length its share calls for. The message has the level, the turn and the part of the GPU's time it comes to |
+| `False` | `NotEnforced` | At least one process does not have its turn. The message says which turn it wants, which it has, and the error |
+| `False` | `NodeNotEnforcing` | The agent enforces nothing on that node, for the reason in the message. The app runs with the GPU's default turns |
+| `Unknown` | `NoAppConnected` | No GPU app of the claim is connected to the agent: it has not started using the GPU, has exited, or does not have the helper library |
+| `Unknown` | `AgentStopped` | The agent stopped. It writes this on its way out, so a stale `True` is not left behind |
+
+Things to know:
+
+- **It says what the agent set, like everything else here.** `True` means the turn length is in force, not that the app measurably got its share.
+- **A change shows within about 4 seconds.** The agent looks every 2 seconds and writes what two looks in a row found, so the moment between an app starting and its turn being set is not reported as a failure.
+- **An agent that is killed cannot say so.** After a crash or a lost node the last condition stays until the agent is back. `lastTransitionTime` says how old it is.
+- **Nothing else in the claim is touched.** The condition is applied under the field manager `dynagpu-agent`, next to whatever the GPU's own driver wrote there.
+
+Turn it on with the chart, naming the DRA driver of your GPUs:
+
+```bash
+helm upgrade dynagpu deploy/helm/dynagpu -n dynagpu --reuse-values \
+  --set claimStatus.enabled=true --set 'claimStatus.drivers={gpu.nvidia.com}'
+```
+
+That gives the agent two more permissions: `patch` on `resourceclaims/status`, and `associated-node:patch` on `resourceclaims/driver` for the drivers named. On clusters that check status writes per driver, the second limits the agent to those drivers' devices in claims allocated to its own node. On clusters that do not, the first lets it patch the status of any claim. If the permission is missing the agent logs `claim status NOT written` and keeps enforcing.
+
+Without the chart, set `"claimStatus": true` in the agent's file; it needs `"shareSource": "kubernetes"`.
+
 ## Not built yet
 
 - **Measured GPU time,** and the four metrics that need it (Stage 6).
-- **The enforcement level in the claim's status,** so that it can be read with `kubectl` and no access to the node. It is the remaining item of Stage 7.

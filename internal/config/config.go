@@ -81,6 +81,11 @@ type Config struct {
 	// Default "compute". Only used with shareSource "kubernetes".
 	CapacityName string `json:"capacityName,omitempty"`
 
+	// ClaimStatus makes the agent write, into each claim's status, whether
+	// the claim's share is in force. Needs shareSource "kubernetes" and
+	// permission to write there. Default false: the agent only reads.
+	ClaimStatus bool `json:"claimStatus,omitempty"`
+
 	// InjectShim makes the agent add the shim to new GPU containers through
 	// the container runtime's NRI socket. Default true with shareSource
 	// "kubernetes"; it cannot be used with "file".
@@ -155,6 +160,9 @@ func (c *Config) validate() error {
 	}
 	if c.ShareSource != SourceKubernetes && (c.InjectShim != nil && *c.InjectShim) {
 		return errors.New(`"injectShim" needs shareSource "kubernetes": the agent must know which containers have a share`)
+	}
+	if c.ShareSource != SourceKubernetes && c.ClaimStatus {
+		return errors.New(`"claimStatus" needs shareSource "kubernetes": there are no claims to write to`)
 	}
 	if c.InjectShim == nil {
 		on := c.ShareSource == SourceKubernetes
