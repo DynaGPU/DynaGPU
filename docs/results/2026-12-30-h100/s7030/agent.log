@@ -1,0 +1,21 @@
+time=2026-12-30T06:38:52.200Z level=INFO msg=starting version=dev config=/home/dynagpu/runs/s7030/agent.json
+time=2026-12-30T06:38:52.202Z level=INFO msg="serving metrics and status" addr=127.0.0.1:9494
+time=2026-12-30T06:38:52.202Z level=INFO msg="NVIDIA driver" backend=nvidia version=615.71.10 support=compatible
+time=2026-12-30T06:38:52.202Z level=INFO msg="enforcing shares" backend=nvidia level=full cycle=10ms min_turn=5ms
+time=2026-12-30T06:38:52.202Z level=INFO msg="serving shims" backend=nvidia socket=/tmp/dg/agent.sock lease=1s
+time=2026-12-30T06:38:53.366Z level=INFO msg="shim registered" backend=nvidia process=1 pid=41974 shim=dev pod="" container=""
+time=2026-12-30T06:38:53.367Z level=INFO msg="queue added" queue=proc-1@GPU-bb459c9e-4f4a-4a1b-eb86-ae8aa060c88f pid=41974 pod="" container="" claim=app1
+time=2026-12-30T06:38:53.367Z level=INFO msg=plan gpu=GPU-bb459c9e-4f4a-4a1b-eb86-ae8aa060c88f queues=1 cycle=10ms total_share=70
+time=2026-12-30T06:38:53.367Z level=INFO msg="turn length set" queue=proc-1@GPU-bb459c9e-4f4a-4a1b-eb86-ae8aa060c88f turn=10ms share=70
+time=2026-12-30T06:38:53.375Z level=INFO msg="shim registered" backend=nvidia process=2 pid=41975 shim=dev pod="" container=""
+time=2026-12-30T06:38:53.376Z level=INFO msg="queue added" queue=proc-2@GPU-bb459c9e-4f4a-4a1b-eb86-ae8aa060c88f pid=41975 pod="" container="" claim=app2
+time=2026-12-30T06:38:53.376Z level=INFO msg=plan gpu=GPU-bb459c9e-4f4a-4a1b-eb86-ae8aa060c88f queues=2 cycle=16.667ms total_share=100
+time=2026-12-30T06:38:53.383Z level=INFO msg="turn length set" queue=proc-1@GPU-bb459c9e-4f4a-4a1b-eb86-ae8aa060c88f turn=11.667ms share=70
+time=2026-12-30T06:38:53.383Z level=INFO msg="turn length set" queue=proc-2@GPU-bb459c9e-4f4a-4a1b-eb86-ae8aa060c88f turn=5ms share=30
+time=2026-12-30T06:39:24.004Z level=INFO msg="shim gone" backend=nvidia process=1 pid=41974
+time=2026-12-30T06:39:24.004Z level=INFO msg="queue removed" queue=proc-1@GPU-bb459c9e-4f4a-4a1b-eb86-ae8aa060c88f
+time=2026-12-30T06:39:24.004Z level=INFO msg=plan gpu=GPU-bb459c9e-4f4a-4a1b-eb86-ae8aa060c88f queues=1 cycle=10ms total_share=30
+time=2026-12-30T06:39:24.006Z level=INFO msg="turn length set" queue=proc-2@GPU-bb459c9e-4f4a-4a1b-eb86-ae8aa060c88f turn=10ms share=30
+time=2026-12-30T06:39:24.013Z level=INFO msg="shim gone" backend=nvidia process=2 pid=41975
+time=2026-12-30T06:39:24.013Z level=INFO msg="queue removed" queue=proc-2@GPU-bb459c9e-4f4a-4a1b-eb86-ae8aa060c88f
+time=2026-12-30T06:39:24.194Z level=INFO msg=stopped

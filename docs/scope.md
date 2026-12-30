@@ -17,7 +17,8 @@ DynaGPU gives each app that shares an NVIDIA GPU on Kubernetes **an agreed part 
 | **Hard limits or priority, yet** | Today it gives guaranteed shares: an app can use more when others are idle. Caps and priority are Stage 6 of the plan |
 | **A measurement of GPU use, yet** | It shows what it set, not how much GPU time each app used |
 | **Low-latency at any share** | An app waits for the other apps' turns. On a GPU with a multi-GPU app switched together, it can wait tens of milliseconds |
-| **Tested on real GPUs as a product** | See [What DynaGPU Has Been Tested On](support-matrix.md) |
+| **Tested widely on real GPUs** | The product has run on one H100 for one day. See [What DynaGPU Has Been Tested On](support-matrix.md) |
+| **A guarantee for apps that wait for the GPU** | A share is a turn length. An app that often has nothing queued gives up the rest of its turn, and on a fast GPU can end up with an equal split whatever its share ([measured](real-gpu-run.md#apps-that-wait)) |
 | **For other vendors' GPUs** | Only NVIDIA has a backend. The core is vendor-neutral and has [conformance tests](conformance.md) for the next one |
 | **Built on documented driver features** | It uses NVIDIA driver controls that are not officially documented. A driver update can break it; then it switches itself off on that node and says so |
 

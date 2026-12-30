@@ -1,6 +1,6 @@
 # Soak Test
 
-_Written 2026-12-30. Covers the tool for item 48 of [the plan](plan.md). Run for 4 minutes at a time on a fake driver. **The plan's soak, days on a real GPU, has not been run,** and the cause of the slow driver calls has not been looked for: both need hardware._
+_Written 2026-12-30. Covers the tool for item 48 of [the plan](plan.md). Run for 4 minutes at a time on a fake driver, and for 30 minutes on a real H100 ([First Run of the Product on a Real GPU](real-gpu-run.md)). **The plan's soak, days on a real GPU, has not been run,** and the cause of the slow driver calls has not been looked for: both need hardware._
 
 ## Summary
 
@@ -32,6 +32,13 @@ No control call took over 50 ms. That says nothing about a real driver: the fake
 
 The memory figure went up by 4.8 MB in the run with one agent. Four minutes is too short to tell a leak from the Go runtime settling; a long run has to show it.
 
+On a real H100, driver 615.71.10, with a CUDA program as the app ([details](real-gpu-run.md#soak-test)):
+
+| Run | Apps started | Agent killed or stopped | Control calls | Result |
+| --- | --- | --- | --- | --- |
+| 3 minutes, agent killed at random | 1,017 | 402 | not counted across restarts | Pass |
+| 30 minutes, one agent throughout | 10,480 | 0 | 13,576, of which 7 over 50 ms | Pass. Goroutines 13 to 13, open files 9 to 9, memory 28.4 to 33.6 MB |
+
 ## Running it
 
 ```bash
@@ -54,7 +61,7 @@ On a real GPU:
 ```bash
 make build shim
 DYNAGPU_SOAK=48h DYNAGPU_SOAK_KEEP_AGENT=1 \
-DYNAGPU_SOAK_APP='python3 spike/workloads/torch_matmul.py --seconds 1000000' \
+DYNAGPU_SOAK_APP="python3 $PWD/spike/workloads/torch_matmul.py --seconds 1000000" \
 DYNAGPU_SOAK_SHIM=$PWD/shim/build/libdynagpu.so \
 go test -count=1 -timeout 0 -v ./test/soak
 ```
@@ -66,4 +73,4 @@ There the test cannot look inside the driver. It still checks that the agent lis
 - **Does anything drift over days?** Memory in the agent and the helper, Xid errors, apps that hang.
 - **Where do the slow calls come from?** In the spike a driver call now and then took 12 to 190 ms ([week 2](../spike/results/week2.md)). The agent's `dynagpu_control_call_duration_seconds` histogram will show how often; finding the cause needs tracing on a real driver.
 - **Do results stay identical?** The spike checked checksums over 10,000 pauses. This test does not look at an app's results at all.
-- **The real-GPU mode has only been run with the fake app standing in for the workload.**
+- **Several GPUs.** The real-GPU runs so far used one GPU, so the multi-GPU job never ran there.

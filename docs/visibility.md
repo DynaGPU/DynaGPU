@@ -1,6 +1,6 @@
 # Seeing What DynaGPU Is Doing
 
-_Written 2026-12-28, claim status added 2026-12-30. Covers Stage 7 of [the plan](plan.md): metrics, a dashboard, `dgctl` and the claim's status. Tested against a fake driver and in a kind cluster with a fake GPU; not yet run on a real GPU._
+_Written 2026-12-28, claim status added 2026-12-30. Covers Stage 7 of [the plan](plan.md): metrics, a dashboard, `dgctl` and the claim's status. Tested against a fake driver and in a kind cluster with a fake GPU. `dgctl` and the claim status also ran on a real H100 ([First Run of the Product on a Real GPU](real-gpu-run.md)); the dashboard has not been looked at in a real Grafana._
 
 ## Summary
 

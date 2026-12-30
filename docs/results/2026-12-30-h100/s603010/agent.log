@@ -1,0 +1,30 @@
+time=2026-12-30T06:40:36.213Z level=INFO msg=starting version=dev config=/home/dynagpu/runs/s603010/agent.json
+time=2026-12-30T06:40:36.214Z level=INFO msg="serving metrics and status" addr=127.0.0.1:9494
+time=2026-12-30T06:40:36.214Z level=INFO msg="NVIDIA driver" backend=nvidia version=615.71.10 support=compatible
+time=2026-12-30T06:40:36.214Z level=INFO msg="enforcing shares" backend=nvidia level=full cycle=10ms min_turn=5ms
+time=2026-12-30T06:40:36.214Z level=INFO msg="serving shims" backend=nvidia socket=/tmp/dg/agent.sock lease=1s
+time=2026-12-30T06:40:37.389Z level=INFO msg="shim registered" backend=nvidia process=1 pid=42353 shim=dev pod="" container=""
+time=2026-12-30T06:40:37.389Z level=INFO msg="queue added" queue=proc-1@GPU-bb459c9e-4f4a-4a1b-eb86-ae8aa060c88f pid=42353 pod="" container="" claim=app1
+time=2026-12-30T06:40:37.389Z level=INFO msg=plan gpu=GPU-bb459c9e-4f4a-4a1b-eb86-ae8aa060c88f queues=1 cycle=10ms total_share=60
+time=2026-12-30T06:40:37.390Z level=INFO msg="shim registered" backend=nvidia process=2 pid=42354 shim=dev pod="" container=""
+time=2026-12-30T06:40:37.390Z level=INFO msg="turn length set" queue=proc-1@GPU-bb459c9e-4f4a-4a1b-eb86-ae8aa060c88f turn=10ms share=60
+time=2026-12-30T06:40:37.390Z level=INFO msg="queue added" queue=proc-2@GPU-bb459c9e-4f4a-4a1b-eb86-ae8aa060c88f pid=42354 pod="" container="" claim=app2
+time=2026-12-30T06:40:37.390Z level=INFO msg=plan gpu=GPU-bb459c9e-4f4a-4a1b-eb86-ae8aa060c88f queues=2 cycle=15ms total_share=90
+time=2026-12-30T06:40:37.398Z level=INFO msg="shim registered" backend=nvidia process=3 pid=42355 shim=dev pod="" container=""
+time=2026-12-30T06:40:37.398Z level=INFO msg="turn length set" queue=proc-2@GPU-bb459c9e-4f4a-4a1b-eb86-ae8aa060c88f turn=5ms share=30
+time=2026-12-30T06:40:37.398Z level=INFO msg="queue added" queue=proc-3@GPU-bb459c9e-4f4a-4a1b-eb86-ae8aa060c88f pid=42355 pod="" container="" claim=app3
+time=2026-12-30T06:40:37.398Z level=INFO msg=plan gpu=GPU-bb459c9e-4f4a-4a1b-eb86-ae8aa060c88f queues=3 cycle=50ms total_share=100
+time=2026-12-30T06:40:37.405Z level=INFO msg="turn length set" queue=proc-1@GPU-bb459c9e-4f4a-4a1b-eb86-ae8aa060c88f turn=30ms share=60
+time=2026-12-30T06:40:37.405Z level=INFO msg="turn length set" queue=proc-2@GPU-bb459c9e-4f4a-4a1b-eb86-ae8aa060c88f turn=15ms share=30
+time=2026-12-30T06:40:37.405Z level=INFO msg="turn length set" queue=proc-3@GPU-bb459c9e-4f4a-4a1b-eb86-ae8aa060c88f turn=5ms share=10
+time=2026-12-30T06:41:08.004Z level=INFO msg="shim gone" backend=nvidia process=2 pid=42354
+time=2026-12-30T06:41:08.004Z level=INFO msg="queue removed" queue=proc-2@GPU-bb459c9e-4f4a-4a1b-eb86-ae8aa060c88f
+time=2026-12-30T06:41:08.004Z level=INFO msg=plan gpu=GPU-bb459c9e-4f4a-4a1b-eb86-ae8aa060c88f queues=2 cycle=35ms total_share=70
+time=2026-12-30T06:41:08.012Z level=INFO msg="shim gone" backend=nvidia process=3 pid=42355
+time=2026-12-30T06:41:08.012Z level=INFO msg="queue removed" queue=proc-3@GPU-bb459c9e-4f4a-4a1b-eb86-ae8aa060c88f
+time=2026-12-30T06:41:08.012Z level=INFO msg=plan gpu=GPU-bb459c9e-4f4a-4a1b-eb86-ae8aa060c88f queues=1 cycle=10ms total_share=60
+time=2026-12-30T06:41:08.022Z level=WARN msg="reading from shim" backend=nvidia process=1 pid=42353 err="read unixpacket /tmp/dg/agent.sock->@: read: connection reset by peer"
+time=2026-12-30T06:41:08.022Z level=INFO msg="shim gone" backend=nvidia process=1 pid=42353
+time=2026-12-30T06:41:08.022Z level=INFO msg="could not set turn length" queue=proc-1@GPU-bb459c9e-4f4a-4a1b-eb86-ae8aa060c88f turn=10ms err="proc-1@GPU-bb459c9e-4f4a-4a1b-eb86-ae8aa060c88f: ts: shim is gone: unknown queue" failures=1 retry_in=1s
+time=2026-12-30T06:41:08.022Z level=INFO msg="queue removed" queue=proc-1@GPU-bb459c9e-4f4a-4a1b-eb86-ae8aa060c88f
+time=2026-12-30T06:41:08.247Z level=INFO msg=stopped

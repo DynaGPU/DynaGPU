@@ -1,0 +1,31 @@
+Kubernetes run, 2026-12-30, k3s v1.37.4 on the H100 machine. Copied from the terminal.
+
+== Agent log at start
+msg="NVIDIA driver" backend=nvidia version=615.71.10 support=compatible
+msg="enforcing shares" backend=nvidia level=full cycle=10ms min_turn=5ms
+msg="serving shims" backend=nvidia socket=/run/dynagpu/agent.sock lease=1s
+msg="connected to the container runtime" pods=6 containers=5
+
+== Two pods, claims of 70 and 30 (compute) and 50Gi and 30Gi (memory)
+dgctl status (exit 0):
+GPU GPU-bb459c9e-4f4a-4a1b-eb86-ae8aa060c88f
+  cycle 16.667ms, shares add up to 100
+  POD                      CONTAINER  CLAIM                      PID    SHARE  WHEN BUSY  TURN      IN FORCE  STATE
+  default/support-chatbot  server     support-chatbot-gpu-sglwb  83352  70     70.0%      11.667ms  11.667ms  ok
+  default/weekly-report    report     weekly-report-gpu-vmdn8    83344  30     30.0%      5ms       5ms       ok
+
+claim status:
+support-chatbot-gpu-sglwb  True Enforced level full; share 70: a turn of 11.667ms in a cycle of 16.667ms on GPU-bb459c9e-4f4a-4a1b-eb86-ae8aa060c88f, 70.0% of its time when every app is busy
+weekly-report-gpu-vmdn8  True Enforced level full; share 30: a turn of 5ms in a cycle of 16.667ms on GPU-bb459c9e-4f4a-4a1b-eb86-ae8aa060c88f, 30.0% of its time when every app is busy
+
+pod logs (w1_busy --seconds 70 --warmup 20):
+support-chatbot: label=w1 pid=1 sms=132 window_s=50.0 kernels=333496 kps=6669.9
+weekly-report:   label=w1 pid=1 sms=132 window_s=50.0 kernels=143752 kps=2875.0
+
+== helm uninstall 14 s into a run (w1_busy --seconds 60 --warmup 30)
+support-chatbot: label=w1 pid=1 sms=132 window_s=30.0 kernels=138504 kps=4616.8
+weekly-report:   label=w1 pid=1 sms=132 window_s=30.0 kernels=138584 kps=4619.5
+
+== First manifest, without a memory request: the pods ran one after the other
+weekly-report: FailedScheduling 0/1 nodes are available: 1 cannot allocate all claims.
+support-chatbot alone: label=w1 pid=1 sms=132 window_s=50.0 kernels=485400 kps=9708.0

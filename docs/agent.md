@@ -1,6 +1,6 @@
 # Running the Node Agent
 
-_Written 2026-12-26, updated 2026-12-28. Covers the agent as of Stage 5 of [the plan](plan.md): shares only, from a file or from Kubernetes claims, plus the metrics and status of Stage 7. Tested against a fake driver, and in a kind cluster with a fake GPU; not yet run on a real GPU._
+_Written 2026-12-26, updated 2026-12-28. Covers the agent as of Stage 5 of [the plan](plan.md): shares only, from a file or from Kubernetes claims, plus the metrics and status of Stage 7. Tested against a fake driver, in a kind cluster with a fake GPU, and once on a real H100 ([First Run of the Product on a Real GPU](real-gpu-run.md))._
 
 ## Summary
 
