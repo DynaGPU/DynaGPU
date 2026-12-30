@@ -1,6 +1,6 @@
 # Installing DynaGPU on Kubernetes
 
-_Written 2026-12-26, updated 2026-12-28. Covers Stage 5 of [the plan](plan.md) and the metrics of Stage 7. Tested in a kind cluster with a fake GPU; not yet on a real GPU._
+_Written 2026-12-26, updated 2026-12-28. Covers Stage 5 of [the plan](plan.md) and the metrics of Stage 7. Tested in a kind cluster with a fake GPU, and once on a real H100 with k3s and the test's own DRA driver ([First Run of the Product on a Real GPU](real-gpu-run.md))._
 
 ## Summary
 

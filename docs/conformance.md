@@ -1,6 +1,6 @@
 # Backend Conformance Tests
 
-_Written 2026-12-30. Covers item 46 of [the plan](plan.md). Run against the fake backend and against the NVIDIA backend on a fake driver; **not yet run on a real GPU.**_
+_Written 2026-12-30. Covers item 46 of [the plan](plan.md). Run against the fake backend, against the NVIDIA backend on a fake driver, and on one real H100 ([First Run of the Product on a Real GPU](real-gpu-run.md)). The two-GPU test has not run on real GPUs._
 
 ## Summary
 
@@ -44,7 +44,7 @@ On a machine with NVIDIA GPUs, give it a command that keeps one GPU busy until i
 
 ```bash
 make build shim
-DYNAGPU_CONFORMANCE_APP='python3 spike/workloads/torch_matmul.py --seconds 100000' \
+DYNAGPU_CONFORMANCE_APP="python3 $PWD/spike/workloads/torch_matmul.py --seconds 100000" \
 DYNAGPU_CONFORMANCE_SHIM=$PWD/shim/build/libdynagpu.so \
 DYNAGPU_CONFORMANCE_GPUS=2 \
 go test -run TestConformance -v ./pkg/backend/nvidia
@@ -60,4 +60,5 @@ Add a test to the backend's package that calls `conformance.Run` with a way to m
 
 - **No share accuracy.** Nothing here measures how much GPU time an app gets.
 - **No lease test.** The safety lease is tested in the NVIDIA backend's own tests and in the helper's, not here, because how to cut an app off from its agent differs per vendor.
-- **The real-GPU mode has only been run with the fake app standing in for the workload.**
+- **The real-GPU mode has run on one GPU only**, an H100 with a PyTorch app: 11 passed, and `GPUsHaveDifferentNames` was skipped.
+- **The app's path must be a full path.** The test runs in the backend's package directory, not where you typed the command.

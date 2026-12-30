@@ -1,0 +1,9 @@
+[dynagpu 43572 1798613092.819951] shim loaded
+[dynagpu 43572 1798613093.157400] group alloc client=0xc1d0009d device=0x5c000002 group=0x5c000015 engine=1
+[dynagpu 43572 1798613093.157764] registered with agent at /tmp/dg/agent.sock, lease 1000 ms
+[dynagpu 43572 1798613093.157927] group client=0xc1d0009d group=0x5c000015 is on gpu=GPU-bb459c9e-4f4a-4a1b-eb86-ae8aa060c88f
+[dynagpu 43572 1798613093.229410] group alloc client=0xc1d0009d device=0x5c000002 group=0x5c00003e engine=11
+[dynagpu 43572 1798613093.249033] group alloc client=0xc1d0009d device=0x5c000002 group=0x5c00004c engine=12
+[dynagpu 43572 1798613093.269255] group alloc client=0xc1d0009d device=0x5c000002 group=0x5c00005a engine=13
+[dynagpu 43572 1798613104.817540] agent connection lost (closed)
+[dynagpu 43572 1798613104.818053] released (closed): resume failures=0 took_ms=0.5

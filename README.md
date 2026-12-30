@@ -323,6 +323,7 @@ DynaGPU is built to **fail open**: if anything goes wrong, your GPU goes back to
 - **Switching costs some GPU time.** On an L40S, 1 ms turns lost 10–13% of total throughput and 5 ms turns about 4%. That's why turns stay at 5 ms or longer.
 - **Limits are measured in GPU time, not work.** An app capped at 40% gets 40% of the GPU's time. If it runs alone, it may do a few percent more work in that time, because a GPU that is paused part of the time stays cooler and runs at a higher clock ([week-3 results](spike/results/week3.md#e9-hard-caps)).
 - **Apps that use several GPUs must switch on all of them together.** If each GPU takes turns on its own clock, a 2-GPU training job with a 70% share ran at only 35% of its speed. With turns lined up across GPUs, it ran at 70% ([week-3 results](spike/results/week3.md#e11-nccl)). DynaGPU can schedule such apps as a group ([Apps That Use Several GPUs](docs/multi-gpu.md)); that part is off by default until it has run on real GPUs.
+- **A share only holds while the app keeps the GPU busy.** A share is a turn length. An app that often waits for the GPU gives up the rest of its turn each time. On an H100, a PyTorch loop that waited every 16 steps got 50% with a share of 70; the same loop without the waits got 70.3% ([first run on a real GPU](docs/real-gpu-run.md#apps-that-wait)). Measuring each app's GPU time and correcting for this is planned, not built.
 - **Pausing an app takes about 0.4 ms,** so an urgent request waits about 1 ms for the GPU instead of the usual few microseconds.
 - **Memory doesn't take turns.** A paused app keeps its memory, so all apps on a GPU must fit in memory together.
 - **DynaGPU relies on driver controls that aren't officially documented.** It ships with a list of tested driver versions and switches itself off safely on anything else.
@@ -337,7 +338,7 @@ DynaGPU is built to **fail open**: if anything goes wrong, your GPU goes back to
 
 How to install it, and how to try it without a GPU: [Installing DynaGPU on Kubernetes](docs/install.md).
 
-What has and has not been tested: [What DynaGPU Has Been Tested On](docs/support-matrix.md). What it does not do: [What DynaGPU Is, and What It Is Not](docs/scope.md).
+What has and has not been tested: [What DynaGPU Has Been Tested On](docs/support-matrix.md). The product's first run on a real GPU: [results](docs/real-gpu-run.md). What it does not do: [What DynaGPU Is, and What It Is Not](docs/scope.md).
 
 ## Roadmap
 
