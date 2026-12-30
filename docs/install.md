@@ -1,6 +1,6 @@
 # Installing DynaGPU on Kubernetes
 
-_Written 2026-12-26, updated 2026-12-28. Covers Stage 5 of [the plan](plan.md) and the metrics of Stage 7. Tested in a kind cluster with a fake GPU; not yet on a real GPU._
+_Written 2026-12-26, updated 2026-12-28. Covers Stage 5 of [the plan](plan.md) and the metrics of Stage 7. Tested in a kind cluster with a fake GPU, and once on a real H100 with k3s and the test's own DRA driver ([First Run of the Product on a Real GPU](real-gpu-run.md))._
 
 ## Summary
 
@@ -63,8 +63,9 @@ Pods that were already running when you installed DynaGPU are not changed. They 
 | `image.repository`, `image.tag` | `ghcr.io/dynagpu/dynagpu-agent`, the chart's version | The agent's image |
 | `nodeSelector` | none | Which nodes run the agent. Set it to your GPU nodes |
 | `tolerations` | tolerates the `nvidia.com/gpu` taint | |
-| `config` | none | Extra keys for the agent's file, from [Running the Node Agent](agent.md#configuration-file): `cycle`, `minTurn`, `lease`, `capacityName`, `allowUntestedDriver` |
+| `config` | none | Extra keys for the agent's file, from [Running the Node Agent](agent.md#configuration-file): `cycle`, `minTurn`, `lease`, `capacityName`, `allowUntestedDriver`, `multiGPU` |
 | `metrics.enabled`, `metrics.port` | `true`, `9494` | Serve metrics and status on this port of the agent's pod. More values in [Scraping](visibility.md#scraping) |
+| `claimStatus.enabled`, `claimStatus.drivers` | `false`, none | Write whether each claim's share is in force into the claim's status, for GPUs of these DRA drivers. See [In the claim's status](visibility.md#in-the-claims-status) |
 | `hostPaths.socketDir` | `/run/dynagpu` | Node directory for the agent's socket |
 | `hostPaths.shimDir` | `/var/lib/dynagpu/lib` | Node directory for the helper library |
 | `hostPaths.nriDir` | `/var/run/nri` | Node directory of the runtime's `nri.sock` |
@@ -73,7 +74,7 @@ Pods that were already running when you installed DynaGPU are not changed. They 
 
 ### What the agent is allowed to do
 
-- **In the cluster:** read pods, and read ResourceClaims. Nothing else, and it writes nothing.
+- **In the cluster:** read pods, and read ResourceClaims. Nothing else, and it writes nothing. With `claimStatus.enabled` it may also patch the status of ResourceClaims, where it sets one condition.
 - **On the network:** it serves read-only metrics and status on port 9494 of its pod, unless `metrics.enabled` is false. They show pod names, shares and turn lengths.
 - **On the node:** it runs as root with every Linux capability dropped, not privileged, with a read-only root filesystem. It sees the node's process IDs (`hostPID`) and three node directories, the ones under `hostPaths`.
 

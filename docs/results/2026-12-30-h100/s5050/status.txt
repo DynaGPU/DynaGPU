@@ -1,0 +1,8 @@
+Agent dev on this machine, nvidia backend
+Enforcing shares at level "full"
+
+GPU GPU-bb459c9e-4f4a-4a1b-eb86-ae8aa060c88f
+  cycle 10ms, shares add up to 100
+  POD  CONTAINER  CLAIM  PID    SHARE  WHEN BUSY  TURN  IN FORCE  STATE
+  -    -          app1   42232  50     50.0%      5ms   5ms       ok
+  -    -          app2   42233  50     50.0%      5ms   5ms       ok

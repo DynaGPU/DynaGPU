@@ -84,6 +84,7 @@ type options struct {
 	reload     <-chan struct{}      // read the configuration again
 	status     <-chan struct{}      // log the current plan
 	onListen   func(net.Addr)       // told where metrics and status are served
+	claimEvery time.Duration        // how often claims are looked at; default 2s
 	log        *slog.Logger
 }
 
@@ -103,19 +104,19 @@ func run(ctx context.Context, o options) error {
 	if err != nil {
 		return err
 	}
-	shares := cfg.ShareFunc()
+	shares, groups := cfg.ShareFunc(), core.GroupFunc(fileGroup)
 	src := &status.Source{Version: version.Version, Backend: backend.Name(), Identify: fileIdentity}
 	var kc *cluster
 	if cfg.ShareSource == config.SourceKubernetes {
 		if kc, err = newCluster(cfg, &o); err != nil {
 			return err
 		}
-		shares = kc.share
+		shares, groups = kc.share, kc.group
 		src.Node, src.Identify = kc.node, kc.identity
 	}
 	meter := metrics.New(src.Report)
 	engine, err := core.NewEngine(backend, core.EngineConfig{
-		Planner: cfg.Planner(), Shares: shares, Observer: meter, Logger: o.log,
+		Planner: cfg.Planner(), Shares: shares, Groups: groups, Gang: cfg.Gang(), Observer: meter, Logger: o.log,
 	})
 	if err != nil {
 		return err
@@ -140,9 +141,20 @@ func run(ctx context.Context, o options) error {
 	done := make(chan error, 2)
 	go func() { done <- engine.Run(ctx) }()
 	if kc != nil {
-		// Not on a node that is not enforcing: there, no container is touched.
-		if _, err := backend.Probe(ctx); err == nil {
-			go kc.run(ctx, engine.Replan, done)
+		// On a node that is not enforcing, no container is touched. The
+		// cluster is still watched there if claims are to be told so.
+		_, err := backend.Probe(ctx)
+		if err == nil || cfg.ClaimStatus {
+			go kc.run(ctx, engine.Replan, done, err == nil)
+		}
+		if cfg.ClaimStatus {
+			w := newClaimWriter(kc.state, src.Report, o.log)
+			if o.claimEvery != 0 {
+				w.every = o.claimEvery
+			}
+			wrote := make(chan struct{})
+			go func() { w.run(ctx); close(wrote) }()
+			defer func() { cancel(); <-wrote }() // let it say the agent has stopped
 		}
 	}
 	for {
@@ -170,7 +182,8 @@ func run(ctx context.Context, o options) error {
 			}
 			if next.Socket != cfg.Socket || next.Lease != cfg.Lease || next.Cycle != cfg.Cycle ||
 				next.MinTurn != cfg.MinTurn || next.AllowUntestedDriver != cfg.AllowUntestedDriver ||
-				next.DriverVersionPath != cfg.DriverVersionPath || next.MetricsAddr != cfg.MetricsAddr {
+				next.DriverVersionPath != cfg.DriverVersionPath || next.MetricsAddr != cfg.MetricsAddr || next.MultiGPU != cfg.MultiGPU ||
+				next.MultiGPUWindow != cfg.MultiGPUWindow || next.ClaimStatus != cfg.ClaimStatus {
 				o.log.Warn("only the shares are reloaded; restart the agent for the other settings")
 			}
 			engine.SetShares(next.ShareFunc())
@@ -186,6 +199,19 @@ func run(ctx context.Context, o options) error {
 func fileIdentity(_ core.QueueID, p core.ProcessInfo) status.Identity {
 	return status.Identity{Pod: p.Pod, Container: p.Container, Claim: p.Claim,
 		Reason: "no rule in the configuration file selects it"}
+}
+
+// fileGroup says which app a process is part of when the shares come from
+// the configuration file: the processes that name the same claim, or else
+// the same pod and container. A process that names neither is by itself.
+func fileGroup(_ core.QueueID, p core.ProcessInfo) string {
+	switch {
+	case p.Claim != "":
+		return "claim/" + p.Claim
+	case p.Pod != "":
+		return "pod/" + p.Pod + "/" + p.Container
+	}
+	return ""
 }
 
 func logStatus(log *slog.Logger, gpus []core.GPUStatus) {

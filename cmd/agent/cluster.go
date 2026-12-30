@@ -67,9 +67,12 @@ func newCluster(cfg *config.Config, o *options) (*cluster, error) {
 
 // run watches the cluster and the container runtime until ctx is done.
 // replan is called whenever the answers of share may have changed.
-func (c *cluster) run(ctx context.Context, replan func(), errs chan<- error) {
+//
+// With inject false no container is touched: the cluster is only watched,
+// which is all a node that enforces nothing may do.
+func (c *cluster) run(ctx context.Context, replan func(), errs chan<- error, inject bool) {
 	c.state.OnChange(replan)
-	if c.plugin != nil {
+	if c.plugin != nil && inject {
 		if err := nriplugin.InstallShim(c.cfg.ShimSource, c.cfg.ShimHostDir); err != nil {
 			// Without the library there is nothing to add to containers.
 			// Apps that have the shim by other means still work.
@@ -93,6 +96,16 @@ func (c *cluster) share(q core.QueueID, p core.ProcessInfo) (int, bool) {
 		return 0, false
 	}
 	return g.Share, true
+}
+
+// group is the engine's GroupFunc: the processes of one container are one
+// app, whichever GPUs they are on.
+func (c *cluster) group(_ core.QueueID, p core.ProcessInfo) string {
+	g, _, ok := c.grant(p.PID)
+	if !ok || !g.Managed {
+		return ""
+	}
+	return g.PodUID + "/" + g.Container
 }
 
 // identity says whose process a queue is, for people and metrics. Like

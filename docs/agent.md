@@ -1,6 +1,6 @@
 # Running the Node Agent
 
-_Written 2026-12-26, updated 2026-12-28. Covers the agent as of Stage 5 of [the plan](plan.md): shares only, from a file or from Kubernetes claims, plus the metrics and status of Stage 7. Tested against a fake driver, and in a kind cluster with a fake GPU; not yet run on a real GPU._
+_Written 2026-12-26, updated 2026-12-28. Covers the agent as of Stage 5 of [the plan](plan.md): shares only, from a file or from Kubernetes claims, plus the metrics and status of Stage 7. Tested against a fake driver, in a kind cluster with a fake GPU, and once on a real H100 ([First Run of the Product on a Real GPU](real-gpu-run.md))._
 
 ## Summary
 
@@ -43,6 +43,9 @@ bin/dynagpu-agent --config agent.json --check
 | `allowUntestedDriver` | `false` | Enforce on NVIDIA driver branches outside 535 to 620 |
 | `driverVersionPath` | `/sys/module/nvidia/version` | Where to read the driver version |
 | `metricsAddr` | none | Where to serve metrics and status, such as `"127.0.0.1:9494"`. Not served unless set. See [Seeing What DynaGPU Is Doing](visibility.md) |
+| `multiGPU` | `"warn"` | What to do about an app with a share on several GPUs. `"warn"`: say so and let each GPU take turns on its own. `"align"`: switch the app on all its GPUs together. See [Apps That Use Several GPUs](multi-gpu.md) |
+| `multiGPUWindow` | `"100ms"` | With `"align"`, how long one round of slots takes |
+| `claimStatus` | `false` | Write whether each claim's share is in force into the claim's status. Needs `shareSource` `"kubernetes"` and permission to write there. See [In the claim's status](visibility.md#in-the-claims-status) |
 | `shareSource` | `"file"` | `"file"`: the rules in `shares`. `"kubernetes"`: the pods' resource claims, see [On Kubernetes](#on-kubernetes) |
 
 ### Share rules
@@ -101,7 +104,7 @@ With `"shareSource": "kubernetes"` there are no rules to write. A container's sh
 - **The node's process IDs** (`hostPID: true` in a pod). Without them it cannot tell which process an app is, and leaves every app alone.
 - **Three node directories under the same path as on the node:** the directory of `socket`, `shimHostDir`, and the directory of `nriSocket`.
 - **NRI turned on in the container runtime.** containerd has it on by default from version 2.0; for other versions and runtimes, check their configuration.
-- **Permission to read pods in all namespaces, and to read ResourceClaims.**
+- **Permission to read pods in all namespaces, and to read ResourceClaims.** With `claimStatus`, also to patch their status.
 
 ### What a container gets
 
@@ -161,9 +164,9 @@ Apps are never restarted for any of this. After an agent restart, the shims reco
 | An app stops answering | Its shim is disconnected, which makes the shim undo everything |
 | The shares on a GPU add up to more than 100 | Still splits in proportion, and warns |
 | `metricsAddr` cannot be served | Logs it and keeps enforcing, without metrics and status |
+| `claimStatus` is on and a claim cannot be written | Logs it, keeps enforcing, and tries again after 30 seconds |
 
 ## Not built yet
 
-- Hard limits and priority, and with them measured GPU time per app (Stage 6). Multi-GPU apps switched together (Stage 8).
-- The enforcement level in the claim's status (the rest of Stage 7).
-- **Multi-GPU apps:** each GPU is planned by itself. A job that needs all its GPUs at the same moment can run far below its share ([week 3, E11](../spike/results/week3.md#e11-nccl)). Do not rely on shares for such jobs yet.
+- Hard limits and priority, and with them measured GPU time per app (Stage 6).
+- **Multi-GPU apps:** by default each GPU is planned by itself, and a job that needs all its GPUs at the same moment can run far below its share ([week 3, E11](../spike/results/week3.md#e11-nccl)). `"multiGPU": "align"` switches such a job on all its GPUs together, but that has not run on a real GPU yet: see [Apps That Use Several GPUs](multi-gpu.md).

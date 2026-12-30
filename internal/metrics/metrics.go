@@ -59,6 +59,14 @@ var (
 	queueGuaranteedDesc = prometheus.NewDesc("dynagpu_queue_guaranteed_ratio",
 		"The part of the GPU's time the app gets when every managed app on the GPU is busy, 0 to 1.",
 		queueLabels, nil)
+	queueMultiGPUDesc = prometheus.NewDesc("dynagpu_queue_multi_gpu",
+		"1 if the app has a share on several GPUs.", queueLabels, nil)
+	queueSlotDesc = prometheus.NewDesc("dynagpu_queue_slot_seconds",
+		"How long in each round the app is let on the GPU, on a GPU where apps that use several GPUs are switched together. 0 where there are no slots.",
+		queueLabels, nil)
+	gpuRoundDesc = prometheus.NewDesc("dynagpu_gpu_round_seconds",
+		"How long one round of slots takes on a GPU where apps that use several GPUs are switched together. 0 where there are no slots.",
+		[]string{"gpu"}, nil)
 	queueTurnDesc = prometheus.NewDesc("dynagpu_queue_turn_seconds",
 		"The turn length the plan gives the app.", queueLabels, nil)
 	queueAppliedDesc = prometheus.NewDesc("dynagpu_queue_applied_turn_seconds",
@@ -124,7 +132,7 @@ func (m *Metrics) ControlCall(op string, _ core.QueueID, took time.Duration, err
 func (m *Metrics) Describe(ch chan<- *prometheus.Desc) {
 	for _, d := range []*prometheus.Desc{infoDesc, enforcingDesc, levelDesc,
 		gpuCycleDesc, gpuShareDesc, gpuOvercommittedDesc, gpuQueuesDesc,
-		queueManagedDesc, queueShareDesc, queueGuaranteedDesc, queueTurnDesc, queueAppliedDesc, queueEnforcedDesc} {
+		queueManagedDesc, queueShareDesc, queueGuaranteedDesc, queueMultiGPUDesc, queueSlotDesc, gpuRoundDesc, queueTurnDesc, queueAppliedDesc, queueEnforcedDesc} {
 		ch <- d
 	}
 	m.calls.Describe(ch)
@@ -146,6 +154,7 @@ func (m *Metrics) Collect(ch chan<- prometheus.Metric) {
 		gauge(gpuCycleDesc, seconds(g.CycleMicros), g.GPU)
 		gauge(gpuShareDesc, float64(g.TotalShare), g.GPU)
 		gauge(gpuOvercommittedDesc, flag(g.Overcommitted), g.GPU)
+		gauge(gpuRoundDesc, seconds(g.RoundMicros), g.GPU)
 		managed := 0
 		for _, q := range g.Queues {
 			if q.Managed {
@@ -171,6 +180,8 @@ func (m *Metrics) Collect(ch chan<- prometheus.Metric) {
 			gauge(queueShareDesc, float64(q.Share), l...)
 			gauge(queueGuaranteedDesc, g.Guaranteed(q), l...)
 			gauge(queueTurnDesc, seconds(q.WantMicros), l...)
+			gauge(queueMultiGPUDesc, flag(q.MultiGPU), l...)
+			gauge(queueSlotDesc, seconds(q.SlotMicros), l...)
 			gauge(queueEnforcedDesc, flag(q.Enforced()), l...)
 		}
 	}

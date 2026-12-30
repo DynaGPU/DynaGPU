@@ -31,11 +31,19 @@ type GPU struct {
 	GPU string `json:"gpu"`
 	// CycleMicros is how long one round of turns takes when every managed
 	// app is busy, in µs.
-	CycleMicros   int64   `json:"cycleMicros"`
-	TotalShare    int     `json:"totalShare"`
-	Overcommitted bool    `json:"overcommitted,omitempty"`
-	Clamped       bool    `json:"clamped,omitempty"`
-	Queues        []Queue `json:"queues"`
+	CycleMicros   int64 `json:"cycleMicros"`
+	TotalShare    int   `json:"totalShare"`
+	Overcommitted bool  `json:"overcommitted,omitempty"`
+	Clamped       bool  `json:"clamped,omitempty"`
+	// Aligned is true when the GPU carries an app that uses several GPUs
+	// and is switched on all of them together. RoundMicros is then how
+	// long one round of slots takes, in µs; 0 when no slots are needed.
+	// SlotWeight is what the slots stand for, added up: over 100, no app
+	// on the GPU gets its full share.
+	Aligned     bool    `json:"aligned,omitempty"`
+	RoundMicros int64   `json:"roundMicros,omitempty"`
+	SlotWeight  int     `json:"slotWeight,omitempty"`
+	Queues      []Queue `json:"queues"`
 }
 
 // Queue is one app process on one GPU.
@@ -51,6 +59,11 @@ type Queue struct {
 	AppliedMicros int64 `json:"appliedMicros,omitempty"`
 	// Error is why the last try to apply the turn failed, if it did.
 	Error string `json:"error,omitempty"`
+	// MultiGPU is true when the app has a share on several GPUs.
+	// SlotMicros is how long in each round the queue is let on the GPU, in
+	// µs, on a GPU with slots.
+	MultiGPU   bool  `json:"multiGPU,omitempty"`
+	SlotMicros int64 `json:"slotMicros,omitempty"`
 }
 
 // Identity says whose process a queue belongs to.
@@ -76,7 +89,25 @@ func (g GPU) Guaranteed(q Queue) float64 {
 	if !q.Managed || g.CycleMicros <= 0 {
 		return 0
 	}
-	return float64(q.WantMicros) / float64(g.CycleMicros)
+	if g.RoundMicros <= 0 || q.SlotMicros <= 0 {
+		return float64(q.WantMicros) / float64(g.CycleMicros)
+	}
+	// A GPU with slots: the app has the part of the round its slot is.
+	part := float64(q.SlotMicros) / float64(g.RoundMicros)
+	if q.MultiGPU {
+		return part
+	}
+	// The apps that use only this GPU share their slot by turn length.
+	var turns int64
+	for _, o := range g.Queues {
+		if o.Managed && !o.MultiGPU {
+			turns += o.WantMicros
+		}
+	}
+	if turns <= 0 {
+		return 0
+	}
+	return part * float64(q.WantMicros) / float64(turns)
 }
 
 // Engine is what a Source needs from core.Engine.
@@ -119,7 +150,8 @@ func (s *Source) Report() Report {
 	}
 	for _, g := range s.Engine.Snapshot() {
 		out := GPU{GPU: g.GPU, CycleMicros: g.Cycle.Microseconds(), TotalShare: g.TotalShare,
-			Overcommitted: g.Overcommitted, Clamped: g.Clamped, Queues: []Queue{}}
+			Overcommitted: g.Overcommitted, Clamped: g.Clamped,
+			Aligned: g.Aligned, RoundMicros: g.Round.Microseconds(), SlotWeight: g.SlotWeight, Queues: []Queue{}}
 		for _, q := range g.Queues {
 			o := Queue{Process: uint64(q.Queue.Process), PID: q.Process.PID, Managed: q.Managed}
 			if s.Identify != nil {
@@ -132,6 +164,7 @@ func (s *Source) Report() Report {
 				o.Reason = ""
 			}
 			o.WantMicros, o.AppliedMicros = micros(q.Want), micros(q.Applied)
+			o.MultiGPU, o.SlotMicros = q.MultiGPU, micros(q.Slot)
 			if q.Err != nil {
 				o.Error = q.Err.Error()
 			}

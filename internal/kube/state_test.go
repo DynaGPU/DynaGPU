@@ -189,6 +189,9 @@ func TestGrantFromClaim(t *testing.T) {
 		t.Error("an unknown container ID was found")
 	}
 	h.eventually("OnChange is called", func() bool { return h.changes.Load() > 0 })
+	if got := h.s.ManagedClaims(); len(got) != 1 || got[0] != (ClaimRef{"default", "chatbot-gpu"}) {
+		t.Errorf("ManagedClaims: %v", got)
+	}
 }
 
 func TestNotManaged(t *testing.T) {

@@ -11,7 +11,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/DynaGPU/DynaGPU/pkg/version.Version=$(VERSION)
 OGKM    ?= $(HOME)/open-gpu-kernel-modules
 
-.PHONY: all build test lint shim shim-test spike check image cluster-test clean
+.PHONY: all build test lint shim shim-test spike check image cluster-test soak clean
 
 all: build
 
@@ -46,6 +46,12 @@ image:
 # Needs docker, kind, kubectl and helm. See test/cluster/run.sh.
 cluster-test:
 	test/cluster/run.sh
+
+# The real agent for SOAK long, with apps coming and going and the agent
+# killed and restarted, on the fake driver. See docs/soak.md.
+SOAK ?= 5m
+soak: build shim-test
+	DYNAGPU_SOAK=$(SOAK) DYNAGPU_E2E_DIR=$(CURDIR)/shim/build go test -count=1 -timeout 0 -v ./test/soak
 
 clean:
 	rm -rf bin

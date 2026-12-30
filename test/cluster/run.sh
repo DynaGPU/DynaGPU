@@ -68,10 +68,31 @@ expect_turn() {
   fail "$1 has turn '${got}' µs, want $3 ($4)"
 }
 
+# claim_condition POD: the agent's condition on the pod's claim, as
+# "status reason message".
+claim_condition() {
+  local claim
+  claim=$(kubectl get pod "$1" -o jsonpath='{.status.resourceClaimStatuses[0].resourceClaimName}')
+  kubectl get resourceclaim "$claim" -o \
+    jsonpath='{range .status.devices[*].conditions[?(@.type=="dynagpu.io/TimeShare")]}{.status} {.reason} {.message}{end}'
+}
+
+# expect_claim POD PATTERN WHY: wait for the pod's claim to say so.
+expect_claim() {
+  local got=
+  for _ in $(seq 1 60); do
+    got=$(claim_condition "$1" 2>/dev/null)
+    if printf '%s' "$got" | grep -Eq "$2"; then pass "$1's claim: $got"; return; fi
+    sleep 0.5
+  done
+  fail "$1's claim says '${got}', want $2 ($3)"
+}
+
 install_agent() {
   helm upgrade --install dynagpu "$ROOT/deploy/helm/dynagpu" -n $NS --create-namespace \
     --set image.repository=dynagpu-agent --set image.tag=e2e --set image.pullPolicy=Never \
-    --set config.driverVersionPath=/var/lib/dynagpu/lib/driver-version >/dev/null
+    --set config.driverVersionPath=/var/lib/dynagpu/lib/driver-version \
+    --set claimStatus.enabled=true --set 'claimStatus.drivers={gpu.fake.dynagpu.io}' >/dev/null
   kubectl -n $NS rollout status ds/dynagpu-agent --timeout=120s >/dev/null
 }
 
@@ -139,6 +160,12 @@ pass "dgctl and /metrics agree with the driver: 70 and 30, both in force"
 [ "$(kubectl -n $NS get pod "$AGENT" -o jsonpath='{.status.containerStatuses[0].ready}')" = true ] ||
   fail "the agent pod is not ready"
 
+say "what the claim's owner sees"
+expect_claim support-chatbot '^True Enforced level full; share 70: a turn of 11\.667ms' "in the claim's own status"
+expect_claim weekly-report '^True Enforced level full; share 30: a turn of 5ms' "in the claim's own status"
+[ -n "$(kubectl get resourceclaim -o jsonpath='{.items[0].status.allocation.devices.results[0].device}')" ] ||
+  fail "the claim's allocation was damaged"
+
 say "what a GPU container got"
 kubectl exec support-chatbot -c server -- sh -c \
   'test "$LD_PRELOAD" = /opt/dynagpu/lib/libdynagpu.so && test -S /run/dynagpu/agent.sock && test -r "$LD_PRELOAD"' ||
@@ -180,6 +207,7 @@ TRIES=20 expect_turn weekly-report report $OWN_TURN "agent gone: back on its own
 install_agent
 expect_turn support-chatbot server 11667 "agent back: share again, app not restarted"
 expect_turn weekly-report report 5000 "agent back: share again, app not restarted"
+expect_claim support-chatbot '^True Enforced .*share 70' "agent back: the claim says so again"
 
 say "the container runtime restarts"
 docker exec "$NODE" systemctl restart containerd
