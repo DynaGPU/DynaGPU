@@ -43,6 +43,8 @@ bin/dynagpu-agent --config agent.json --check
 | `allowUntestedDriver` | `false` | Enforce on NVIDIA driver branches outside 535 to 620 |
 | `driverVersionPath` | `/sys/module/nvidia/version` | Where to read the driver version |
 | `metricsAddr` | none | Where to serve metrics and status, such as `"127.0.0.1:9494"`. Not served unless set. See [Seeing What DynaGPU Is Doing](visibility.md) |
+| `multiGPU` | `"warn"` | What to do about an app with a share on several GPUs. `"warn"`: say so and let each GPU take turns on its own. `"align"`: switch the app on all its GPUs together. See [Apps That Use Several GPUs](multi-gpu.md) |
+| `multiGPUWindow` | `"100ms"` | With `"align"`, how long one round of slots takes |
 | `claimStatus` | `false` | Write whether each claim's share is in force into the claim's status. Needs `shareSource` `"kubernetes"` and permission to write there. See [In the claim's status](visibility.md#in-the-claims-status) |
 | `shareSource` | `"file"` | `"file"`: the rules in `shares`. `"kubernetes"`: the pods' resource claims, see [On Kubernetes](#on-kubernetes) |
 
@@ -166,5 +168,5 @@ Apps are never restarted for any of this. After an agent restart, the shims reco
 
 ## Not built yet
 
-- Hard limits and priority, and with them measured GPU time per app (Stage 6). Multi-GPU apps switched together (Stage 8).
-- **Multi-GPU apps:** each GPU is planned by itself. A job that needs all its GPUs at the same moment can run far below its share ([week 3, E11](../spike/results/week3.md#e11-nccl)). Do not rely on shares for such jobs yet.
+- Hard limits and priority, and with them measured GPU time per app (Stage 6).
+- **Multi-GPU apps:** by default each GPU is planned by itself, and a job that needs all its GPUs at the same moment can run far below its share ([week 3, E11](../spike/results/week3.md#e11-nccl)). `"multiGPU": "align"` switches such a job on all its GPUs together, but that has not run on a real GPU yet: see [Apps That Use Several GPUs](multi-gpu.md).

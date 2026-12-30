@@ -98,6 +98,16 @@ func (c *cluster) share(q core.QueueID, p core.ProcessInfo) (int, bool) {
 	return g.Share, true
 }
 
+// group is the engine's GroupFunc: the processes of one container are one
+// app, whichever GPUs they are on.
+func (c *cluster) group(_ core.QueueID, p core.ProcessInfo) string {
+	g, _, ok := c.grant(p.PID)
+	if !ok || !g.Managed {
+		return ""
+	}
+	return g.PodUID + "/" + g.Container
+}
+
 // identity says whose process a queue is, for people and metrics. Like
 // share, it goes by the process's cgroup, not by what the app says.
 func (c *cluster) identity(_ core.QueueID, p core.ProcessInfo) status.Identity {

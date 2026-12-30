@@ -191,3 +191,19 @@ func TestClaimStatus(t *testing.T) {
 		t.Error("claimStatus was accepted with shares from the file")
 	}
 }
+
+func TestMultiGPU(t *testing.T) {
+	c, err := Parse([]byte(`{}`))
+	if err != nil || c.MultiGPU != MultiGPUWarn || c.Gang().Align {
+		t.Errorf("default: %+v, %v", c, err)
+	}
+	c, err = Parse([]byte(`{"multiGPU": "align", "multiGPUWindow": "50ms"}`))
+	if err != nil || !c.Gang().Align || c.Gang().Window != 50*time.Millisecond {
+		t.Errorf("align: %+v, %v", c, err)
+	}
+	for _, bad := range []string{`{"multiGPU": "yes"}`, `{"multiGPUWindow": "1ms"}`, `{"multiGPUWindow": "1h"}`} {
+		if _, err := Parse([]byte(bad)); err == nil {
+			t.Errorf("%s was accepted", bad)
+		}
+	}
+}

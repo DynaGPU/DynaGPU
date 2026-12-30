@@ -38,6 +38,16 @@ func render(w io.Writer, r status.Report) {
 		default:
 			say(w, "  cycle %s, shares add up to %d\n", micros(g.CycleMicros), g.TotalShare)
 		}
+		switch {
+		case g.Aligned && g.RoundMicros == 0:
+			say(w, "  an app here uses several GPUs and has them to itself\n")
+		case g.Aligned && g.SlotWeight > 100:
+			say(w, "  apps that use several GPUs are switched on them together, in rounds of %s\n"+
+				"  the slots stand for %d: OVER 100, every app here gets less than it asked for\n",
+				micros(g.RoundMicros), g.SlotWeight)
+		case g.Aligned:
+			say(w, "  apps that use several GPUs are switched on them together, in rounds of %s\n", micros(g.RoundMicros))
+		}
 		if g.Clamped {
 			say(w, "  the shares are too far apart to keep in proportion\n")
 		}
@@ -59,17 +69,21 @@ func render(w io.Writer, r status.Report) {
 				applied = micros(q.AppliedMicros)
 			}
 			say(tw, "  %s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\n",
-				dash(pod), dash(q.Container), dash(q.Claim), q.PID, share, busy, turn, applied, state(q))
+				dash(pod), dash(q.Container), dash(q.Claim), q.PID, share, busy, turn, applied, state(g, q))
 		}
 		_ = tw.Flush()
 	}
 }
 
 // state says in a few words how one queue is doing.
-func state(q status.Queue) string {
+func state(g status.GPU, q status.Queue) string {
 	switch {
 	case q.Error != "":
 		return "FAILING: " + q.Error
+	case q.Enforced() && q.MultiGPU && q.SlotMicros > 0:
+		return "ok, " + micros(q.SlotMicros) + " on all its GPUs at once"
+	case q.Enforced() && q.MultiGPU && !g.Aligned:
+		return "turn ok, but its GPUs switch apart: see multiGPU"
 	case q.Enforced():
 		return "ok"
 	case q.Managed:

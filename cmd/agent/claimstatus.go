@@ -134,8 +134,15 @@ func verdicts(r status.Report, claims []kube.ClaimRef) map[kube.ClaimRef]kube.Ve
 				continue
 			}
 			if q.Enforced() {
-				good[ref] = append(good[ref], fmt.Sprintf("share %d: a turn of %s in a cycle of %s on %s, %.1f%% of its time when every app is busy",
-					q.Share, micros(q.AppliedMicros), micros(g.CycleMicros), g.GPU, 100*g.Guaranteed(q)))
+				line := fmt.Sprintf("share %d: a turn of %s in a cycle of %s on %s, %.1f%% of its time when every app is busy",
+					q.Share, micros(q.AppliedMicros), micros(g.CycleMicros), g.GPU, 100*g.Guaranteed(q))
+				switch {
+				case q.MultiGPU && !g.Aligned:
+					line += "; the app uses several GPUs and they switch apart, so work that needs all of them at once can run far below this"
+				case q.MultiGPU && q.SlotMicros > 0:
+					line += fmt.Sprintf("; on all its GPUs at once for %s in every %s", micros(q.SlotMicros), micros(g.RoundMicros))
+				}
+				good[ref] = append(good[ref], line)
 				continue
 			}
 			why := q.Error
