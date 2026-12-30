@@ -187,6 +187,23 @@ func (k *conn) groups(gpu string, n int) {
 	}
 }
 
+// groupsBecome waits for the count on this GPU to reach n. The shim reports
+// the count as it is when its own thread gets to it, so two changes close
+// together may come as one report: counts on the way there are skipped.
+func (k *conn) groupsBecome(gpu string, n int) {
+	k.t.Helper()
+	for i := 0; i < 8; i++ {
+		m := k.event(shimproto.VerbGroups)
+		if g, _ := m.Get("gpu"); g != gpu {
+			k.t.Fatalf("groups for gpu %q, want %q: %s", g, gpu, m)
+		}
+		if got, err := m.Uint("n"); err == nil && int(got) == n {
+			return
+		}
+	}
+	k.t.Fatalf("the count on %s never became %d", gpu, n)
+}
+
 func field(t *testing.T, m shimproto.Message, key, want string) {
 	t.Helper()
 	if got, _ := m.Get(key); got != want {
@@ -315,12 +332,10 @@ func TestFreedContexts(t *testing.T) {
 	a, k := oneApp(t)
 	a.Do("ctx 0")
 	a.Do("ctx 0")
-	k.groups(gpu0, 2)
-	k.groups(gpu0, 3)
+	k.groupsBecome(gpu0, 3)
 	a.Do("free 0") // as cudaDeviceReset does
 	a.Do("free 1")
-	k.groups(gpu0, 2)
-	k.groups(gpu0, 1)
+	k.groupsBecome(gpu0, 1)
 	for i := 0; i < 20; i++ {
 		field(t, k.ok("pause", "gpu", gpu0), "groups", "1")
 		if n, _ := a.Driver().PausedChannels(2); n != 8 {

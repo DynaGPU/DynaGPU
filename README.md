@@ -337,6 +337,8 @@ DynaGPU is built to **fail open**: if anything goes wrong, your GPU goes back to
 
 How to install it, and how to try it without a GPU: [Installing DynaGPU on Kubernetes](docs/install.md).
 
+What has and has not been tested: [What DynaGPU Has Been Tested On](docs/support-matrix.md). What it does not do: [What DynaGPU Is, and What It Is Not](docs/scope.md).
+
 ## Roadmap
 
 | Phase | Goal | Status |
