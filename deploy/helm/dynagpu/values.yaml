@@ -26,6 +26,21 @@ tolerations:
 #     cycle: 20ms
 config: {}
 
+# What the agent is doing, for Prometheus and for dgctl: /metrics and
+# /status on this port of the agent's pod. Both are read-only and show pod
+# names, shares and turn lengths, to anything that can reach the pod.
+metrics:
+  enabled: true
+  port: 9494
+  # Adds the prometheus.io/scrape annotations, for a Prometheus that finds
+  # its targets by them.
+  scrapeAnnotations: true
+  # Creates a PodMonitor, for the Prometheus Operator. Needs its CRDs.
+  podMonitor:
+    enabled: false
+    interval: 15s
+    labels: {}
+
 # Directories on the node. The agent sees each under the same path.
 hostPaths:
   # Holds the socket GPU apps connect to. Mounted read-only into them.

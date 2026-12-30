@@ -1,6 +1,6 @@
 # Running the Node Agent
 
-_Written 2026-12-26. Covers the agent as of Stage 5 of [the plan](plan.md): shares only, from a file or from Kubernetes claims. Tested against a fake driver, and in a kind cluster with a fake GPU; not yet run on a real GPU._
+_Written 2026-12-26, updated 2026-12-28. Covers the agent as of Stage 5 of [the plan](plan.md): shares only, from a file or from Kubernetes claims, plus the metrics and status of Stage 7. Tested against a fake driver, and in a kind cluster with a fake GPU; not yet run on a real GPU._
 
 ## Summary
 
@@ -22,7 +22,7 @@ DYNAGPU_CLAIM=chatbot-gpu LD_PRELOAD=$PWD/shim/build/libdynagpu.so ./my-chatbot
 DYNAGPU_CLAIM=report-gpu  LD_PRELOAD=$PWD/shim/build/libdynagpu.so ./my-report-job
 ```
 
-The agent logs each app as it registers and each turn length it sets. Stop the agent and both apps go back to the GPU's normal equal turns within about a second.
+The agent logs each app as it registers and each turn length it sets. With `"metricsAddr": "127.0.0.1:9494"` in the file, `bin/dgctl status` shows every app, its share and its turn ([Seeing What DynaGPU Is Doing](visibility.md)). Stop the agent and both apps go back to the GPU's normal equal turns within about a second.
 
 ## Configuration file
 
@@ -42,6 +42,7 @@ bin/dynagpu-agent --config agent.json --check
 | `minTurn` | `"5ms"` | The shortest turn given |
 | `allowUntestedDriver` | `false` | Enforce on NVIDIA driver branches outside 535 to 620 |
 | `driverVersionPath` | `/sys/module/nvidia/version` | Where to read the driver version |
+| `metricsAddr` | none | Where to serve metrics and status, such as `"127.0.0.1:9494"`. Not served unless set. See [Seeing What DynaGPU Is Doing](visibility.md) |
 | `shareSource` | `"file"` | `"file"`: the rules in `shares`. `"kubernetes"`: the pods' resource claims, see [On Kubernetes](#on-kubernetes) |
 
 ### Share rules
@@ -141,7 +142,7 @@ What the app says about itself is not used in any step.
 | Signal | Effect |
 | --- | --- |
 | `SIGHUP` | Reads the file again and replans every GPU. Only the shares are reloaded; other keys need a restart. A file with an error is refused and the running shares stay. With shares from Kubernetes there is nothing to reload |
-| `SIGUSR1` | Logs the current plan: every GPU, every app, its share, the turn it should have and the turn in force |
+| `SIGUSR1` | Logs the current plan: every GPU, every app, its share, the turn it should have and the turn in force. `dgctl status` shows the same as a table |
 | `SIGTERM`, `SIGINT` | Stops. Every app is back on normal turns before the agent exits |
 
 Apps are never restarted for any of this. After an agent restart, the shims reconnect by themselves (within 2 seconds) and get their turns again.
@@ -159,8 +160,10 @@ Apps are never restarted for any of this. After an agent restart, the shims reco
 | The driver does not keep a turn length | The same. The shim puts the app's own turn back meanwhile |
 | An app stops answering | Its shim is disconnected, which makes the shim undo everything |
 | The shares on a GPU add up to more than 100 | Still splits in proportion, and warns |
+| `metricsAddr` cannot be served | Logs it and keeps enforcing, without metrics and status |
 
 ## Not built yet
 
-- Hard limits and priority (Stage 6), metrics (Stage 7), multi-GPU apps switched together (Stage 8).
+- Hard limits and priority, and with them measured GPU time per app (Stage 6). Multi-GPU apps switched together (Stage 8).
+- The enforcement level in the claim's status (the rest of Stage 7).
 - **Multi-GPU apps:** each GPU is planned by itself. A job that needs all its GPUs at the same moment can run far below its share ([week 3, E11](../spike/results/week3.md#e11-nccl)). Do not rely on shares for such jobs yet.

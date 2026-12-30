@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"os/signal"
 	"syscall"
@@ -19,6 +20,8 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/DynaGPU/DynaGPU/internal/config"
+	"github.com/DynaGPU/DynaGPU/internal/metrics"
+	"github.com/DynaGPU/DynaGPU/internal/status"
 	"github.com/DynaGPU/DynaGPU/pkg/backend/nvidia"
 	"github.com/DynaGPU/DynaGPU/pkg/core"
 	"github.com/DynaGPU/DynaGPU/pkg/version"
@@ -80,6 +83,7 @@ type options struct {
 	procRoot   string               // where the node's processes are; default /proc
 	reload     <-chan struct{}      // read the configuration again
 	status     <-chan struct{}      // log the current plan
+	onListen   func(net.Addr)       // told where metrics and status are served
 	log        *slog.Logger
 }
 
@@ -100,22 +104,39 @@ func run(ctx context.Context, o options) error {
 		return err
 	}
 	shares := cfg.ShareFunc()
+	src := &status.Source{Version: version.Version, Backend: backend.Name(), Identify: fileIdentity}
 	var kc *cluster
 	if cfg.ShareSource == config.SourceKubernetes {
 		if kc, err = newCluster(cfg, &o); err != nil {
 			return err
 		}
 		shares = kc.share
+		src.Node, src.Identify = kc.node, kc.identity
 	}
+	meter := metrics.New(src.Report)
 	engine, err := core.NewEngine(backend, core.EngineConfig{
-		Planner: cfg.Planner(), Shares: shares, Logger: o.log,
+		Planner: cfg.Planner(), Shares: shares, Observer: meter, Logger: o.log,
 	})
 	if err != nil {
 		return err
 	}
+	src.Engine = engine
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	if cfg.MetricsAddr != "" {
+		// Being watched is not worth more than enforcing: if the address
+		// cannot be served, say so and carry on.
+		addr, err := serveHTTP(ctx, cfg.MetricsAddr, newHandler(src, meter), o.log)
+		if err != nil {
+			o.log.Error("metrics and status are NOT served", "addr", cfg.MetricsAddr, "err", err)
+		} else {
+			o.log.Info("serving metrics and status", "addr", addr.String())
+			if o.onListen != nil {
+				o.onListen(addr)
+			}
+		}
+	}
 	done := make(chan error, 2)
 	go func() { done <- engine.Run(ctx) }()
 	if kc != nil {
@@ -132,6 +153,7 @@ func run(ctx context.Context, o options) error {
 				// touched, and stay up so the reason can be read here rather
 				// than in a restart loop.
 				o.log.Error("NOT ENFORCING on this node: apps run with the GPU's default turns", "err", err)
+				src.SetNotEnforcing(err.Error())
 				<-ctx.Done()
 				return nil
 			}
@@ -148,7 +170,7 @@ func run(ctx context.Context, o options) error {
 			}
 			if next.Socket != cfg.Socket || next.Lease != cfg.Lease || next.Cycle != cfg.Cycle ||
 				next.MinTurn != cfg.MinTurn || next.AllowUntestedDriver != cfg.AllowUntestedDriver ||
-				next.DriverVersionPath != cfg.DriverVersionPath {
+				next.DriverVersionPath != cfg.DriverVersionPath || next.MetricsAddr != cfg.MetricsAddr {
 				o.log.Warn("only the shares are reloaded; restart the agent for the other settings")
 			}
 			engine.SetShares(next.ShareFunc())
@@ -157,6 +179,13 @@ func run(ctx context.Context, o options) error {
 			logStatus(o.log, engine.Snapshot())
 		}
 	}
+}
+
+// fileIdentity says whose process a queue is when the shares come from the
+// configuration file: all there is to go by is what the app said.
+func fileIdentity(_ core.QueueID, p core.ProcessInfo) status.Identity {
+	return status.Identity{Pod: p.Pod, Container: p.Container, Claim: p.Claim,
+		Reason: "no rule in the configuration file selects it"}
 }
 
 func logStatus(log *slog.Logger, gpus []core.GPUStatus) {

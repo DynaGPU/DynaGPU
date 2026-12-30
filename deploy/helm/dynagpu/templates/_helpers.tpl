@@ -22,5 +22,8 @@ app.kubernetes.io/instance: {{ .Release.Name }}
       "socket" (printf "%s/agent.sock" (.Values.hostPaths.socketDir | trimSuffix "/"))
       "shimHostDir" .Values.hostPaths.shimDir
       "nriSocket" (printf "%s/nri.sock" (.Values.hostPaths.nriDir | trimSuffix "/")) -}}
+{{- if .Values.metrics.enabled -}}
+{{- $_ := set $fixed "metricsAddr" (printf ":%d" (int .Values.metrics.port)) -}}
+{{- end -}}
 {{- merge $fixed (deepCopy .Values.config) | toPrettyJson -}}
 {{- end -}}

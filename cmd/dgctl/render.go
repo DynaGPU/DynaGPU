@@ -1,0 +1,100 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"strconv"
+	"text/tabwriter"
+	"time"
+
+	"github.com/DynaGPU/DynaGPU/internal/status"
+)
+
+// render writes a report for people.
+func render(w io.Writer, r status.Report) {
+	node := r.Node
+	if node == "" {
+		node = "this machine"
+	}
+	say(w, "Agent %s on %s, %s backend\n", r.Version, node, r.Backend)
+	if !r.Enforcing {
+		say(w, "NOT ENFORCING: apps run with the GPU's default turns\n  why: %s\n", r.Reason)
+	} else {
+		say(w, "Enforcing shares at level %q\n", r.Level)
+	}
+	if len(r.GPUs) == 0 {
+		say(w, "\nNo app is using a GPU through DynaGPU.\n")
+		return
+	}
+
+	for _, g := range r.GPUs {
+		say(w, "\nGPU %s\n", g.GPU)
+		switch {
+		case g.TotalShare == 0:
+			say(w, "  no managed app\n")
+		case g.Overcommitted:
+			say(w, "  cycle %s, shares add up to %d: OVER 100, every app gets less than it asked for\n",
+				micros(g.CycleMicros), g.TotalShare)
+		default:
+			say(w, "  cycle %s, shares add up to %d\n", micros(g.CycleMicros), g.TotalShare)
+		}
+		if g.Clamped {
+			say(w, "  the shares are too far apart to keep in proportion\n")
+		}
+
+		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+		say(tw, "  POD\tCONTAINER\tCLAIM\tPID\tSHARE\tWHEN BUSY\tTURN\tIN FORCE\tSTATE\n")
+		for _, q := range g.Queues {
+			pod := q.Pod
+			if q.Namespace != "" {
+				pod = q.Namespace + "/" + q.Pod
+			}
+			share, busy, turn, applied := "-", "-", "-", "own"
+			if q.Managed {
+				share = strconv.Itoa(q.Share)
+				busy = fmt.Sprintf("%.1f%%", 100*g.Guaranteed(q))
+				turn = micros(q.WantMicros)
+			}
+			if q.AppliedMicros > 0 {
+				applied = micros(q.AppliedMicros)
+			}
+			say(tw, "  %s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\n",
+				dash(pod), dash(q.Container), dash(q.Claim), q.PID, share, busy, turn, applied, state(q))
+		}
+		_ = tw.Flush()
+	}
+}
+
+// state says in a few words how one queue is doing.
+func state(q status.Queue) string {
+	switch {
+	case q.Error != "":
+		return "FAILING: " + q.Error
+	case q.Enforced():
+		return "ok"
+	case q.Managed:
+		return "being applied"
+	case q.AppliedMicros > 0:
+		return "being released"
+	case q.Reason != "":
+		return "left alone: " + q.Reason
+	default:
+		return "left alone"
+	}
+}
+
+func micros(us int64) string {
+	return (time.Duration(us) * time.Microsecond).String()
+}
+
+func dash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+// say writes to the terminal. If that fails there is nobody to tell.
+func say(w io.Writer, format string, a ...any) {
+	_, _ = fmt.Fprintf(w, format, a...)
+}

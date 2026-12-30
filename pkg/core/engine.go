@@ -26,8 +26,34 @@ type EngineConfig struct {
 	// RetryMax. Defaults 1 s and 30 s.
 	RetryMin, RetryMax time.Duration
 
+	// Observer is told what the engine does, for metrics. Default: nobody.
+	Observer Observer
+
 	Logger *slog.Logger // default slog.Default()
 }
+
+// Control calls, as an Observer is told about them.
+const (
+	OpSetTimeslice   = "set-timeslice"
+	OpClearTimeslice = "clear-timeslice"
+)
+
+// Observer is told what the engine does, so that it can be counted. Its
+// methods are called from the engine's own goroutine. They must return
+// quickly and must not call the engine.
+type Observer interface {
+	// QueueEvent is called for every event taken in from the backend.
+	QueueEvent(ev Event)
+	// ControlCall is called after every setting sent to the backend: which
+	// one (OpSetTimeslice, ...), how long the backend took, and whether it
+	// failed.
+	ControlCall(op string, q QueueID, took time.Duration, err error)
+}
+
+type noObserver struct{}
+
+func (noObserver) QueueEvent(Event)                                  {}
+func (noObserver) ControlCall(string, QueueID, time.Duration, error) {}
 
 // QueueStatus is the state of one queue, for people and metrics.
 type QueueStatus struct {
@@ -67,6 +93,9 @@ type Engine struct {
 	plans  map[string]Plan // per GPU
 	inbox  []Event
 	reload bool
+	// The level the backend enforces at, once Run has probed it.
+	level     Level
+	enforcing bool
 
 	wake chan struct{} // the inbox or the shares changed
 }
@@ -102,6 +131,9 @@ func NewEngine(b Backend, cfg EngineConfig) (*Engine, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
+	if cfg.Observer == nil {
+		cfg.Observer = noObserver{}
+	}
 	if _, err := cfg.Planner.Plan(nil); err != nil {
 		return nil, err
 	}
@@ -128,6 +160,15 @@ func (e *Engine) Replan() {
 	e.reload = true
 	e.mu.Unlock()
 	e.poke()
+}
+
+// Level returns the level shares are enforced at. enforcing is false
+// before Run has found out what the backend can do, after Run has
+// returned, and when the backend cannot enforce shares on this node.
+func (e *Engine) Level() (level Level, enforcing bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.level, e.enforcing
 }
 
 func (e *Engine) poke() {
@@ -166,6 +207,14 @@ func (e *Engine) Run(ctx context.Context) error {
 	}
 	e.log.Info("enforcing shares", "backend", e.backend.Name(), "level", caps.Level().String(),
 		"cycle", plan.Cycle, "min_turn", plan.MinTurn)
+	e.mu.Lock()
+	e.level, e.enforcing = caps.Level(), true
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		e.level, e.enforcing = LevelNone, false
+		e.mu.Unlock()
+	}()
 
 	bctx, stopBackend := context.WithCancel(ctx)
 	defer stopBackend()
@@ -220,6 +269,7 @@ func (e *Engine) step(ctx context.Context, plan PlannerConfig) time.Time {
 	e.mu.Lock()
 	dirty := map[string]bool{}
 	for _, ev := range e.inbox {
+		e.cfg.Observer.QueueEvent(ev)
 		switch ev := ev.(type) {
 		case QueueAdded:
 			e.queues[ev.Queue] = &queueState{info: ev.Process}
@@ -271,19 +321,32 @@ func (e *Engine) step(ctx context.Context, plan PlannerConfig) time.Time {
 	// One slow app must not hold up the others: a driver call can take
 	// 200 ms now and then, and a hung app takes the whole command timeout.
 	errs := make([]error, len(jobs))
+	took := make([]time.Duration, len(jobs))
 	var wg sync.WaitGroup
 	for i, j := range jobs {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			began := time.Now()
 			if j.want == 0 {
 				errs[i] = e.backend.ClearTimeslice(ctx, j.q)
 			} else {
 				errs[i] = e.backend.SetTimeslice(ctx, j.q, j.want)
 			}
+			took[i] = time.Since(began)
 		}()
 	}
 	wg.Wait()
+	for i, j := range jobs {
+		if ctx.Err() != nil {
+			break // shutting down: these calls were cut short, not refused
+		}
+		op := OpSetTimeslice
+		if j.want == 0 {
+			op = OpClearTimeslice
+		}
+		e.cfg.Observer.ControlCall(op, j.q, took[i], errs[i])
+	}
 
 	e.mu.Lock()
 	defer e.mu.Unlock()

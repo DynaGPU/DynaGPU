@@ -13,6 +13,7 @@ import (
 	"github.com/DynaGPU/DynaGPU/internal/kube"
 	"github.com/DynaGPU/DynaGPU/internal/nriplugin"
 	"github.com/DynaGPU/DynaGPU/internal/procfs"
+	"github.com/DynaGPU/DynaGPU/internal/status"
 	"github.com/DynaGPU/DynaGPU/pkg/core"
 )
 
@@ -25,6 +26,7 @@ type cluster struct {
 	state    *kube.State
 	plugin   *nriplugin.Plugin // nil when the agent does not inject the shim
 	procRoot string
+	node     string
 	cfg      *config.Config
 	log      *slog.Logger
 }
@@ -48,7 +50,7 @@ func newCluster(cfg *config.Config, o *options) (*cluster, error) {
 	if err != nil {
 		return nil, fmt.Errorf(`shareSource "kubernetes": %w (set "nodeName" or NODE_NAME)`, err)
 	}
-	c := &cluster{state: state, procRoot: o.procRoot, cfg: cfg, log: o.log}
+	c := &cluster{state: state, procRoot: o.procRoot, node: node, cfg: cfg, log: o.log}
 	if c.procRoot == "" {
 		c.procRoot = procfs.DefaultRoot
 	}
@@ -91,6 +93,14 @@ func (c *cluster) share(q core.QueueID, p core.ProcessInfo) (int, bool) {
 		return 0, false
 	}
 	return g.Share, true
+}
+
+// identity says whose process a queue is, for people and metrics. Like
+// share, it goes by the process's cgroup, not by what the app says.
+func (c *cluster) identity(_ core.QueueID, p core.ProcessInfo) status.Identity {
+	g, _, _ := c.grant(p.PID)
+	return status.Identity{Namespace: g.Namespace, Pod: g.Pod, Container: g.Container,
+		Claim: g.Claim, Reason: g.Reason}
 }
 
 // grant finds what the container of process pid was given.
