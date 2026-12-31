@@ -26,7 +26,7 @@ import (
 
 // What the apps are called and what they are given. "train" runs as two
 // processes, one per GPU, so the multi-GPU slots are part of the run.
-const shares = `"shares": [{"claim": "a", "share": 70}, {"claim": "b", "share": 30}, {"claim": "train", "share": 50}]`
+const shares = `"shares": [{"claim": "a", "share": 70}, {"claim": "b", "share": 30, "limit": 30}, {"claim": "train", "share": 50}]`
 
 type app struct {
 	claim string

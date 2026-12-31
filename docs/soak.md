@@ -38,6 +38,7 @@ On a real H100, driver 615.71.10, with a CUDA program as the app ([details](real
 | --- | --- | --- | --- | --- |
 | 3 minutes, agent killed at random | 1,017 | 402 | not counted across restarts | Pass |
 | 30 minutes, one agent throughout | 10,480 | 0 | 13,576, of which 7 over 50 ms | Pass. Goroutines 13 to 13, open files 9 to 9, memory 28.4 to 33.6 MB |
+| 10 minutes, agent killed at random, with a [limited](limits.md) app among the apps | 3,318 | 1,346 | not counted across restarts | Pass |
 
 ## Running it
 

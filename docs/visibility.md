@@ -127,7 +127,7 @@ The README names four metrics that need measured GPU time. They come with [Stage
 | Metric | Needs |
 | --- | --- |
 | `dynagpu_gpu_time_seconds_total` | Per-app accounting |
-| `dynagpu_throttled_seconds_total` | Hard limits |
+| `dynagpu_throttled_seconds_total` | Per-app accounting. [Limits](limits.md) are built, and show as `dynagpu_queue_limit` and `dynagpu_queue_slot_seconds` |
 | `dynagpu_preemptions_total` | Priority |
 | `dynagpu_wait_seconds_total` | Per-app accounting |
 

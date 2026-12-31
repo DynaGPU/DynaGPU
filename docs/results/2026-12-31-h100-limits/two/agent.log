@@ -1,0 +1,24 @@
+time=2026-12-31T14:35:32.212Z level=INFO msg=starting version=dev config=/home/dynagpu/runs/two/agent.json
+time=2026-12-31T14:35:32.212Z level=INFO msg="serving metrics and status" addr=127.0.0.1:9494
+time=2026-12-31T14:35:32.212Z level=INFO msg="NVIDIA driver" backend=nvidia version=615.71.10 support=compatible
+time=2026-12-31T14:35:32.212Z level=INFO msg="enforcing shares" backend=nvidia level=full cycle=10ms min_turn=5ms
+time=2026-12-31T14:35:32.212Z level=INFO msg="serving shims" backend=nvidia socket=/tmp/dg/agent.sock lease=1s
+time=2026-12-31T14:35:33.383Z level=INFO msg="shim registered" backend=nvidia process=1 pid=13955 shim=dev pod="" container=""
+time=2026-12-31T14:35:33.384Z level=INFO msg="queue added" queue=proc-1@GPU-375ec08e-1519-6880-18ca-f7d8fa9748e6 pid=13955 pod="" container="" claim=app2
+time=2026-12-31T14:35:33.384Z level=INFO msg=plan gpu=GPU-375ec08e-1519-6880-18ca-f7d8fa9748e6 queues=1 cycle=10ms total_share=30
+time=2026-12-31T14:35:33.384Z level=INFO msg="apps run in slots" gpus=[GPU-375ec08e-1519-6880-18ca-f7d8fa9748e6] apps=[claim/app2] slots=2 round=100ms
+time=2026-12-31T14:35:33.384Z level=INFO msg="turn length set" queue=proc-1@GPU-375ec08e-1519-6880-18ca-f7d8fa9748e6 turn=10ms share=30
+time=2026-12-31T14:35:33.392Z level=INFO msg="shim registered" backend=nvidia process=2 pid=13954 shim=dev pod="" container=""
+time=2026-12-31T14:35:33.392Z level=INFO msg="queue added" queue=proc-2@GPU-375ec08e-1519-6880-18ca-f7d8fa9748e6 pid=13954 pod="" container="" claim=app1
+time=2026-12-31T14:35:33.392Z level=INFO msg=plan gpu=GPU-375ec08e-1519-6880-18ca-f7d8fa9748e6 queues=2 cycle=12.5ms total_share=50
+time=2026-12-31T14:35:33.392Z level=INFO msg="apps run in slots" gpus=[GPU-375ec08e-1519-6880-18ca-f7d8fa9748e6] apps="[claim/app1 claim/app2]" slots=3 round=100ms
+time=2026-12-31T14:35:33.394Z level=INFO msg="turn length set" queue=proc-1@GPU-375ec08e-1519-6880-18ca-f7d8fa9748e6 turn=7.5ms share=30
+time=2026-12-31T14:35:33.394Z level=INFO msg="turn length set" queue=proc-2@GPU-375ec08e-1519-6880-18ca-f7d8fa9748e6 turn=5ms share=20
+time=2026-12-31T14:36:04.043Z level=INFO msg="shim gone" backend=nvidia process=2 pid=13954
+time=2026-12-31T14:36:04.043Z level=INFO msg="queue removed" queue=proc-2@GPU-375ec08e-1519-6880-18ca-f7d8fa9748e6
+time=2026-12-31T14:36:04.043Z level=INFO msg=plan gpu=GPU-375ec08e-1519-6880-18ca-f7d8fa9748e6 queues=1 cycle=10ms total_share=30
+time=2026-12-31T14:36:04.043Z level=INFO msg="apps run in slots" gpus=[GPU-375ec08e-1519-6880-18ca-f7d8fa9748e6] apps=[claim/app2] slots=2 round=100ms
+time=2026-12-31T14:36:04.045Z level=INFO msg="turn length set" queue=proc-1@GPU-375ec08e-1519-6880-18ca-f7d8fa9748e6 turn=10ms share=30
+time=2026-12-31T14:36:04.057Z level=INFO msg="shim gone" backend=nvidia process=1 pid=13955
+time=2026-12-31T14:36:04.057Z level=INFO msg="queue removed" queue=proc-1@GPU-375ec08e-1519-6880-18ca-f7d8fa9748e6
+time=2026-12-31T14:36:04.214Z level=INFO msg=stopped

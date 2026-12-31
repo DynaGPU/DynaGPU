@@ -137,15 +137,21 @@ func verdicts(r status.Report, claims []kube.ClaimRef) map[kube.ClaimRef]kube.Ve
 				line := fmt.Sprintf("share %d: a turn of %s in a cycle of %s on %s, %.1f%% of its time when every app is busy",
 					q.Share, micros(q.AppliedMicros), micros(g.CycleMicros), g.GPU, 100*g.Guaranteed(q))
 				switch {
-				case q.MultiGPU && !g.Aligned:
+				case q.Limit > 0 && g.RoundMicros > 0:
+					line = fmt.Sprintf("share %d, limit %d: runs for %s in every %s on %s and is paused for the rest, %.1f%% of its time at most",
+						q.Share, q.Limit, micros(q.SlotMicros), micros(g.RoundMicros), g.GPU, 100*g.Guaranteed(q))
+				case q.MultiGPU && !q.OwnSlot:
 					line += "; the app uses several GPUs and they switch apart, so work that needs all of them at once can run far below this"
-				case q.MultiGPU && q.SlotMicros > 0:
+				case q.MultiGPU && q.OwnSlot && q.SlotMicros > 0:
 					line += fmt.Sprintf("; on all its GPUs at once for %s in every %s", micros(q.SlotMicros), micros(g.RoundMicros))
 				}
 				good[ref] = append(good[ref], line)
 				continue
 			}
 			why := q.Error
+			if why == "" && q.Limit > 0 && !q.OwnSlot {
+				why = fmt.Sprintf("the limit of %d is not enforced: this node cannot pause apps", q.Limit)
+			}
 			if why == "" {
 				why = "the turn is not in force yet"
 			}
