@@ -159,10 +159,10 @@ func TestStatusMultiGPU(t *testing.T) {
 	job := status.Identity{Pod: "train", Claim: "train-gpu"}
 	r := status.Report{Version: "v0.1.0", Backend: "nvidia", Enforcing: true, Level: "full", GPUs: []status.GPU{
 		{GPU: "GPU-0", CycleMicros: 16667, TotalShare: 100, Aligned: true, RoundMicros: 100000, SlotWeight: 100, Queues: []status.Queue{
-			{PID: 1, Identity: job, Managed: true, Share: 70, WantMicros: 11667, AppliedMicros: 11667, MultiGPU: true, SlotMicros: 70000},
+			{PID: 1, Identity: job, Managed: true, Share: 70, WantMicros: 11667, AppliedMicros: 11667, MultiGPU: true, OwnSlot: true, SlotMicros: 70000},
 			{PID: 3, Identity: status.Identity{Pod: "other"}, Managed: true, Share: 30, WantMicros: 5000, AppliedMicros: 5000, SlotMicros: 30000}}},
 		{GPU: "GPU-1", CycleMicros: 10000, TotalShare: 70, Aligned: true, RoundMicros: 100000, SlotWeight: 100, Queues: []status.Queue{
-			{PID: 2, Identity: job, Managed: true, Share: 70, WantMicros: 10000, AppliedMicros: 10000, MultiGPU: true, SlotMicros: 70000}}},
+			{PID: 2, Identity: job, Managed: true, Share: 70, WantMicros: 10000, AppliedMicros: 10000, MultiGPU: true, OwnSlot: true, SlotMicros: 70000}}},
 	}}
 	code, out, _ := dgctl("status", "-addr", serve(t, func() status.Report { return r }))
 	for _, want := range []string{
@@ -184,7 +184,7 @@ func TestStatusMultiGPU(t *testing.T) {
 	for i := range r.GPUs {
 		r.GPUs[i].Aligned, r.GPUs[i].RoundMicros = false, 0
 		for j := range r.GPUs[i].Queues {
-			r.GPUs[i].Queues[j].SlotMicros = 0
+			r.GPUs[i].Queues[j].SlotMicros, r.GPUs[i].Queues[j].OwnSlot = 0, false
 		}
 	}
 	_, out, _ = dgctl("status", "-addr", serve(t, func() status.Report { return r }))
@@ -197,5 +197,34 @@ func TestStatusMultiGPU(t *testing.T) {
 	_, out, _ = dgctl("status", "-addr", serve(t, func() status.Report { return r }))
 	if !strings.Contains(out, "the slots stand for 150: OVER 100") {
 		t.Errorf("overcommitted slots:\n%s", out)
+	}
+}
+
+func TestStatusLimit(t *testing.T) {
+	r := status.Report{Version: "v0.1.0", Backend: "nvidia", Enforcing: true, Level: "full", GPUs: []status.GPU{
+		{GPU: "GPU-0", CycleMicros: 10000, TotalShare: 100, Aligned: true, RoundMicros: 100000, SlotWeight: 100, Queues: []status.Queue{
+			{PID: 1, Identity: status.Identity{Pod: "batch"}, Managed: true, Share: 30, Limit: 30, OwnSlot: true, WantMicros: 10000, AppliedMicros: 10000, SlotMicros: 30000},
+			{PID: 2, Identity: status.Identity{Pod: "chat"}, Managed: true, Share: 70, WantMicros: 10000, AppliedMicros: 10000, SlotMicros: 70000}}},
+	}}
+	code, out, _ := dgctl("status", "-addr", serve(t, func() status.Report { return r }))
+	for _, want := range []string{
+		"apps with a limit run only in slots of their own, in rounds of 100ms",
+		"30.0%      10ms  10ms      ok, held to 30ms in every 100ms (limit 30%)",
+		"70.0%      10ms  10ms      ok",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if code != 0 {
+		t.Errorf("exit %d", code)
+	}
+
+	// A node that cannot pause: the limit is not in force, and dgctl says so.
+	r.GPUs[0].Aligned, r.GPUs[0].RoundMicros = false, 0
+	r.GPUs[0].Queues[0].OwnSlot, r.GPUs[0].Queues[0].SlotMicros, r.GPUs[0].Queues[1].SlotMicros = false, 0, 0
+	code, out, _ = dgctl("status", "-addr", serve(t, func() status.Report { return r }))
+	if !strings.Contains(out, "LIMIT of 30% NOT ENFORCED") || code == 0 {
+		t.Errorf("exit %d:\n%s", code, out)
 	}
 }

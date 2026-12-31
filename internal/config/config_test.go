@@ -207,3 +207,25 @@ func TestMultiGPU(t *testing.T) {
 		}
 	}
 }
+
+func TestLimit(t *testing.T) {
+	c, err := Parse([]byte(`{"shares": [{"claim": "batch", "share": 30, "limit": 40}, {"claim": "chat", "share": 70}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	limit := c.LimitFunc()
+	for claim, want := range map[string]int{"batch": 40, "chat": 0, "other": 0} {
+		if got := limit(core.QueueID{}, core.ProcessInfo{Claim: claim}); got != want {
+			t.Errorf("limit of %s: %d, want %d", claim, got, want)
+		}
+	}
+	for _, bad := range []string{
+		`{"shares": [{"claim": "a", "share": 30, "limit": 20}]}`,
+		`{"shares": [{"claim": "a", "share": 30, "limit": 101}]}`,
+		`{"shares": [{"claim": "a", "share": 30, "limit": -1}]}`,
+	} {
+		if _, err := Parse([]byte(bad)); err == nil {
+			t.Errorf("%s was accepted", bad)
+		}
+	}
+}

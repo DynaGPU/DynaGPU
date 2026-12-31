@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sort"
 	"strings"
@@ -55,6 +56,21 @@ type gangQueue struct {
 	q     QueueID
 	group string
 	share int
+	limit int // the most GPU time the app may have, out of 100; 0 is no limit
+}
+
+// LimitFunc says the most GPU time a queue's app may have, out of 100,
+// however idle the GPU is. 0 means no limit. Like ShareFunc, it must answer
+// from memory.
+type LimitFunc func(QueueID, ProcessInfo) int
+
+// slotGroup is the name an app goes by in the slots. An app with a limit
+// that is a process by itself still needs one.
+func slotGroup(q QueueID, group string) string {
+	if group == "" {
+		return fmt.Sprintf("process/%d", q.Process)
+	}
+	return group
 }
 
 // gangSlot is one part of a set's round: who is kept off the GPUs in it.
@@ -83,6 +99,15 @@ type gangPlan struct {
 	// open is, for each GPU with slots, how long in a round its apps that
 	// use one GPU are not kept off it.
 	open map[string]time.Duration
+}
+
+// slotOf is the slot of an app that has one of its own.
+func (p *gangPlan) slotOf(group string) (time.Duration, bool) {
+	if p == nil {
+		return 0, false
+	}
+	d, ok := p.gangs[group]
+	return d, ok
 }
 
 func (p *gangPlan) same(o *gangPlan) bool {
@@ -128,9 +153,28 @@ func sameSlots(a, b gangSet) bool {
 // that has the slot does not use it.
 //
 // A gang with no other managed app on its GPUs needs no slots at all.
+//
+// An app with a limit is given slots in the same way, on one GPU or on
+// several: it runs only in its own slot, with the other managed apps kept
+// off, so the slot is all the GPU time it can have. Its slot is its share,
+// plus what no other app on its GPUs was promised, up to its limit. What is
+// then left of the round goes to the slot of the apps without a limit; with
+// none of those, the GPU idles there. A round on GPUs with a limit always
+// stands for 100, so a slot is the same part of wall-clock time as of the
+// round.
+//
+// Without cfg.Align only apps with a limit get slots.
 func planGangs(queues []gangQueue, cfg GangConfig) *gangPlan {
 	gpusOf := map[string]map[string]bool{}
-	for _, q := range queues {
+	limitOf := map[string]int{}
+	for i := range queues {
+		q := &queues[i]
+		if q.limit > 0 {
+			q.group = slotGroup(q.q, q.group)
+			if l, ok := limitOf[q.group]; !ok || q.limit < l {
+				limitOf[q.group] = q.limit
+			}
+		}
 		if q.group == "" {
 			continue
 		}
@@ -152,7 +196,7 @@ func planGangs(queues []gangQueue, cfg GangConfig) *gangPlan {
 	}
 	isGang := map[string]bool{}
 	for group, gpus := range gpusOf {
-		if len(gpus) < 2 {
+		if limitOf[group] == 0 && (len(gpus) < 2 || !cfg.Align) {
 			continue
 		}
 		isGang[group] = true
@@ -187,7 +231,11 @@ func planGangs(queues []gangQueue, cfg GangConfig) *gangPlan {
 		}
 		b.gpus[q.q.GPU] = true
 		if isGang[q.group] {
-			b.weight[q.group] = max(b.weight[q.group], q.share)
+			w := max(b.weight[q.group], q.share)
+			if l := limitOf[q.group]; l > 0 && w > l {
+				w = l
+			}
+			b.weight[q.group] = w
 		} else {
 			b.rest[q.q.GPU] += q.share
 		}
@@ -204,12 +252,46 @@ func planGangs(queues []gangQueue, cfg GangConfig) *gangPlan {
 		for _, w := range b.weight {
 			set.weight += w
 		}
+		limited := false
 		for _, g := range set.gangs {
 			plan.gangs[g] = 0
+			limited = limited || limitOf[g] > 0
 		}
-		if len(set.gangs) > 1 || rest > 0 {
+		window, minSlot := cfg.Window, cfg.MinSlot
+		if limited {
+			// Hand out what nobody was promised: first to the apps
+			// that may use more than their share, the rest to the
+			// slot of the apps without a limit.
+			spare := 100 - set.weight
+			for _, g := range set.gangs {
+				if l := limitOf[g]; spare > 0 && l > b.weight[g] {
+					add := min(spare, l-b.weight[g])
+					b.weight[g] += add
+					spare -= add
+				}
+			}
+			if spare > 0 {
+				rest += spare
+			}
+			if set.weight < 100 {
+				set.weight = 100
+			}
+			// A slot cut off at the shortest length would be longer
+			// than the limit allows. Make the whole round longer.
+			smallest := rest
+			for _, w := range b.weight {
+				if smallest == 0 || w > 0 && w < smallest {
+					smallest = w
+				}
+			}
+			if s := window * time.Duration(smallest) / time.Duration(set.weight); smallest > 0 && s < minSlot {
+				window = minSlot * time.Duration(set.weight) / time.Duration(smallest)
+			}
+			minSlot = 0
+		}
+		if len(set.gangs) > 1 || rest > 0 || limited {
 			slot := func(gang string, weight int) {
-				s := gangSlot{gang: gang, length: max(cfg.Window*time.Duration(weight)/time.Duration(set.weight), cfg.MinSlot)}
+				s := gangSlot{gang: gang, length: max(window*time.Duration(weight)/time.Duration(set.weight), minSlot)}
 				for _, q := range queues {
 					if _, tied := parent[q.q.GPU]; !tied || find(q.q.GPU) != root || q.group == gang && gang != "" {
 						continue

@@ -42,6 +42,9 @@ type Rule struct {
 	Claim     string `json:"claim,omitempty"`
 	// Share of a GPU's time, 1 to 100.
 	Share int `json:"share"`
+	// Limit is the most GPU time the app may have, however idle the GPU
+	// is: from Share to 100. 0 means no limit.
+	Limit int `json:"limit,omitempty"`
 }
 
 func (r Rule) matches(p core.ProcessInfo) bool {
@@ -224,6 +227,9 @@ func (c *Config) validate() error {
 		if r.Share < 1 || r.Share > 100 {
 			return fmt.Errorf("shares[%d]: share %d: must be 1 to 100", i, r.Share)
 		}
+		if r.Limit != 0 && (r.Limit < r.Share || r.Limit > 100) {
+			return fmt.Errorf("shares[%d]: limit %d: must be from the share (%d) to 100", i, r.Limit, r.Share)
+		}
 		if r.Pod == "" && r.Container == "" && r.Claim == "" {
 			return fmt.Errorf("shares[%d]: needs a pod, container or claim to select apps by; use defaultShare for all other apps", i)
 		}
@@ -262,5 +268,19 @@ func (c *Config) ShareFunc() core.ShareFunc {
 			}
 		}
 		return def, def > 0
+	}
+}
+
+// LimitFunc answers with the limit of the first rule that selects the
+// process, as ShareFunc does with its share.
+func (c *Config) LimitFunc() core.LimitFunc {
+	rules := append([]Rule(nil), c.Shares...)
+	return func(_ core.QueueID, p core.ProcessInfo) int {
+		for _, r := range rules {
+			if r.matches(p) {
+				return r.Limit
+			}
+		}
+		return 0
 	}
 }

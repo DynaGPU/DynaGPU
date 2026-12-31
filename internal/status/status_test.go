@@ -98,7 +98,7 @@ func TestReportDefaultIdentity(t *testing.T) {
 // On a GPU with slots, what an app is promised goes by its slot.
 func TestGuaranteedWithSlots(t *testing.T) {
 	g := GPU{CycleMicros: 20000, RoundMicros: 100000, Aligned: true, Queues: []Queue{
-		{Managed: true, MultiGPU: true, WantMicros: 10000, SlotMicros: 60000},
+		{Managed: true, MultiGPU: true, OwnSlot: true, WantMicros: 10000, SlotMicros: 60000},
 		{Managed: true, WantMicros: 5000, SlotMicros: 40000},
 		{Managed: true, WantMicros: 15000, SlotMicros: 40000},
 		{},
