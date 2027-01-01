@@ -21,7 +21,7 @@ RUN make OGKM=/ogkm build/libfakedrv.so \
  && cc -O1 -g -std=gnu11 \
       -I/ogkm/src/common/sdk/nvidia/inc -I/ogkm/src/nvidia/arch/nvalloc/unix/include -I/ogkm/kernel-open/common/inc \
       -o build/fakeapp test/fakeapp.c \
-      -Wl,--no-as-needed -Lbuild -lfakedrv -Wl,-rpath,/opt/fake
+      -ldl -Wl,--no-as-needed -Lbuild -lfakedrv -Wl,-rpath,/opt/fake
 
 FROM golang:1.27-bookworm AS go
 WORKDIR /src

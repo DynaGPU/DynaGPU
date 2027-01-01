@@ -82,6 +82,18 @@ static void send_msg(const char *fmt, ...) {
   if (send(sock, buf, (size_t)n, MSG_DONTWAIT | MSG_NOSIGNAL) != n) broken = 1;
 }
 
+// Urgent work. Telling the agent again before half of the last time has gone
+// by would only add messages: the agent already holds the GPU for us.
+static unsigned urgent_pending;  // ms to send from the link thread (atomic)
+static double urgent_sent_ms;    // when the last one went out, and for how long
+static unsigned urgent_sent_for;
+
+static void send_urgent(unsigned ms) {
+  send_msg("urgent ms=%u", ms);
+  urgent_sent_ms = now_ms();
+  urgent_sent_for = ms;
+}
+
 static int gpu_index(const char *uuid, int create) {
   for (int i = 0; i < ngpu; i++)
     if (!strcmp(gpus[i].uuid, uuid)) return i;
@@ -460,6 +472,8 @@ static void *link_thread(void *arg) {
         drop("closed");
       }
     }
+    unsigned urgent = __atomic_exchange_n(&urgent_pending, 0, __ATOMIC_SEQ_CST);
+    if (sock >= 0 && urgent) send_urgent(urgent);
     if (sock >= 0 && pfd[1].revents) {
       drain();
       struct result ts = {0}, pause = {0};
@@ -488,6 +502,23 @@ void link_start(void) {
   pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
   if (pthread_create(&th, &attr, link_thread, 0) != 0) logmsg("could not start the link thread");
   pthread_attr_destroy(&attr);
+}
+
+int link_urgent(unsigned ms) {
+  if (ms == 0) ms = 1;
+  if (ms > 1000) ms = 1000;
+  if (__atomic_load_n(&sock, __ATOMIC_RELAXED) < 0) return -1;
+  // The link thread holds g_mu only while it handles a message. If it does
+  // right now, leave the sending to it and do not wait.
+  if (pthread_mutex_trylock(&g_mu) != 0) {
+    __atomic_store_n(&urgent_pending, ms, __ATOMIC_SEQ_CST);
+    link_wake();
+    return 0;
+  }
+  int rc = sock >= 0 ? 0 : -1;
+  if (rc == 0 && !(ms <= urgent_sent_for && now_ms() - urgent_sent_ms < urgent_sent_for / 2.0)) send_urgent(ms);
+  pthread_mutex_unlock(&g_mu);
+  return rc;
 }
 
 void link_wake(void) {

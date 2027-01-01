@@ -334,6 +334,14 @@ func (b *Backend) serve(ctx context.Context, c *net.UnixConn, sink func(core.Eve
 			}
 		case shimproto.VerbGroups:
 			k.onGroups(m, sink)
+		case shimproto.VerbUrgent:
+			v, _ := m.Get("ms")
+			ms, err := strconv.ParseUint(v, 10, 32)
+			if err != nil {
+				k.log.Warn("shim sent an urgent message without a time")
+				continue
+			}
+			sink(core.Urgent{Process: k.id, For: time.Duration(ms) * time.Millisecond})
 		case shimproto.VerbReleased:
 			// The shim's lease ran out and it undid everything.
 			k.log.Warn("shim released its settings: the lease ran out")

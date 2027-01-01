@@ -1,0 +1,8 @@
+Agent dev on this machine, nvidia backend
+Enforcing shares at level "full"
+
+GPU GPU-375ec08e-1519-6880-18ca-f7d8fa9748e6
+  cycle 10ms, shares add up to 20
+  apps with a limit run only in slots of their own, in rounds of 100ms
+  POD  CONTAINER  CLAIM  PID    SHARE  WHEN BUSY  TURN  IN FORCE  STATE
+  -    -          app1   13423  20     20.0%      10ms  10ms      ok, held to 20ms in every 100ms (limit 20%)

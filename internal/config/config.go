@@ -42,6 +42,26 @@ type Rule struct {
 	Claim     string `json:"claim,omitempty"`
 	// Share of a GPU's time, 1 to 100.
 	Share int `json:"share"`
+	// Limit is the most GPU time the app may have, however idle the GPU
+	// is: from Share to 100. 0 means no limit.
+	Limit int `json:"limit,omitempty"`
+	// Priority is "high" for an app whose work should not wait: when it
+	// says it has work, the other apps on its GPUs are paused for it.
+	Priority string `json:"priority,omitempty"`
+}
+
+// PriorityHigh is the one priority above the default.
+const PriorityHigh = "high"
+
+// ParsePriority turns a priority name into the number the engine takes.
+func ParsePriority(s string) (int, error) {
+	switch s {
+	case "", "normal", "low":
+		return 0, nil
+	case PriorityHigh:
+		return 1, nil
+	}
+	return 0, fmt.Errorf(`priority %q: must be "high", "normal" or "low"`, s)
 }
 
 func (r Rule) matches(p core.ProcessInfo) bool {
@@ -60,6 +80,9 @@ type Config struct {
 	// Cycle and MinTurn are the planner's rules. Defaults 10ms and 5ms.
 	Cycle   Duration `json:"cycle,omitempty"`
 	MinTurn Duration `json:"minTurn,omitempty"`
+	// PriorityTurn is the shortest turn on a GPU that has a high-priority
+	// app. Default 2ms, the GPU's own default turn. At most MinTurn.
+	PriorityTurn Duration `json:"priorityTurn,omitempty"`
 	// AllowUntestedDriver enforces on NVIDIA driver branches outside the
 	// checked range.
 	AllowUntestedDriver bool `json:"allowUntestedDriver,omitempty"`
@@ -216,6 +239,9 @@ func (c *Config) validate() error {
 	if c.Lease < 0 || c.Cycle < 0 || c.MinTurn < 0 {
 		return errors.New("durations must not be negative")
 	}
+	if t := time.Duration(c.PriorityTurn); t != 0 && (t < time.Millisecond || t > c.Planner().MinTurn) {
+		return fmt.Errorf("priorityTurn %v: must be from 1ms to minTurn (%v)", t, c.Planner().MinTurn)
+	}
 	if c.DefaultShare < 0 || c.DefaultShare > 100 {
 		return fmt.Errorf("defaultShare %d: must be 0 to 100", c.DefaultShare)
 	}
@@ -223,6 +249,12 @@ func (c *Config) validate() error {
 	for i, r := range c.Shares {
 		if r.Share < 1 || r.Share > 100 {
 			return fmt.Errorf("shares[%d]: share %d: must be 1 to 100", i, r.Share)
+		}
+		if _, err := ParsePriority(r.Priority); err != nil {
+			return fmt.Errorf("shares[%d]: %w", i, err)
+		}
+		if r.Limit != 0 && (r.Limit < r.Share || r.Limit > 100) {
+			return fmt.Errorf("shares[%d]: limit %d: must be from the share (%d) to 100", i, r.Limit, r.Share)
 		}
 		if r.Pod == "" && r.Container == "" && r.Claim == "" {
 			return fmt.Errorf("shares[%d]: needs a pod, container or claim to select apps by; use defaultShare for all other apps", i)
@@ -262,5 +294,48 @@ func (c *Config) ShareFunc() core.ShareFunc {
 			}
 		}
 		return def, def > 0
+	}
+}
+
+// LimitFunc answers with the limit of the first rule that selects the
+// process, as ShareFunc does with its share.
+func (c *Config) LimitFunc() core.LimitFunc {
+	rules := append([]Rule(nil), c.Shares...)
+	return func(_ core.QueueID, p core.ProcessInfo) int {
+		for _, r := range rules {
+			if r.matches(p) {
+				return r.Limit
+			}
+		}
+		return 0
+	}
+}
+
+// DefaultPriorityTurn is the GPU's own default turn, so a high-priority app
+// waits no longer for its neighbours than it would without DynaGPU.
+const DefaultPriorityTurn = 2 * time.Millisecond
+
+// PriorityTurnOrDefault returns PriorityTurn with the default filled in,
+// never longer than the planner's shortest turn.
+func (c *Config) PriorityTurnOrDefault() time.Duration {
+	t := time.Duration(c.PriorityTurn)
+	if t == 0 {
+		t = DefaultPriorityTurn
+	}
+	return min(t, c.Planner().MinTurn)
+}
+
+// PriorityFunc answers with the priority of the first rule that selects
+// the process, as ShareFunc does with its share.
+func (c *Config) PriorityFunc() func(core.QueueID, core.ProcessInfo) int {
+	rules := append([]Rule(nil), c.Shares...)
+	return func(_ core.QueueID, p core.ProcessInfo) int {
+		for _, r := range rules {
+			if r.matches(p) {
+				n, _ := ParsePriority(r.Priority)
+				return n
+			}
+		}
+		return 0
 	}
 }

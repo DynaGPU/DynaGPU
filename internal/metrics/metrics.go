@@ -59,13 +59,17 @@ var (
 	queueGuaranteedDesc = prometheus.NewDesc("dynagpu_queue_guaranteed_ratio",
 		"The part of the GPU's time the app gets when every managed app on the GPU is busy, 0 to 1.",
 		queueLabels, nil)
+	queuePriorityDesc = prometheus.NewDesc("dynagpu_queue_priority",
+		"1 if the app has high priority: when it says it has work, the other apps on its GPUs are paused for it. 0 otherwise.", queueLabels, nil)
+	queueLimitDesc = prometheus.NewDesc("dynagpu_queue_limit",
+		"The most GPU time the app may have, however idle the GPU is, 1 to 100. 0 if it has no limit.", queueLabels, nil)
 	queueMultiGPUDesc = prometheus.NewDesc("dynagpu_queue_multi_gpu",
 		"1 if the app has a share on several GPUs.", queueLabels, nil)
 	queueSlotDesc = prometheus.NewDesc("dynagpu_queue_slot_seconds",
-		"How long in each round the app is let on the GPU, on a GPU where apps that use several GPUs are switched together. 0 where there are no slots.",
+		"How long in each round the app is let on the GPU, on a GPU with slots: one with an app that has a limit, or one that is switched on several GPUs together. 0 where there are no slots.",
 		queueLabels, nil)
 	gpuRoundDesc = prometheus.NewDesc("dynagpu_gpu_round_seconds",
-		"How long one round of slots takes on a GPU where apps that use several GPUs are switched together. 0 where there are no slots.",
+		"How long one round of slots takes on a GPU with slots. 0 where there are none.",
 		[]string{"gpu"}, nil)
 	queueTurnDesc = prometheus.NewDesc("dynagpu_queue_turn_seconds",
 		"The turn length the plan gives the app.", queueLabels, nil)
@@ -115,6 +119,8 @@ func (m *Metrics) QueueEvent(ev core.Event) {
 		m.events.WithLabelValues("removed").Inc()
 	case core.QueueReset:
 		m.events.WithLabelValues("reset").Inc()
+	case core.Urgent:
+		m.events.WithLabelValues("urgent").Inc()
 	}
 }
 
@@ -132,7 +138,7 @@ func (m *Metrics) ControlCall(op string, _ core.QueueID, took time.Duration, err
 func (m *Metrics) Describe(ch chan<- *prometheus.Desc) {
 	for _, d := range []*prometheus.Desc{infoDesc, enforcingDesc, levelDesc,
 		gpuCycleDesc, gpuShareDesc, gpuOvercommittedDesc, gpuQueuesDesc,
-		queueManagedDesc, queueShareDesc, queueGuaranteedDesc, queueMultiGPUDesc, queueSlotDesc, gpuRoundDesc, queueTurnDesc, queueAppliedDesc, queueEnforcedDesc} {
+		queueManagedDesc, queueShareDesc, queueGuaranteedDesc, queuePriorityDesc, queueLimitDesc, queueMultiGPUDesc, queueSlotDesc, gpuRoundDesc, queueTurnDesc, queueAppliedDesc, queueEnforcedDesc} {
 		ch <- d
 	}
 	m.calls.Describe(ch)
@@ -180,6 +186,8 @@ func (m *Metrics) Collect(ch chan<- prometheus.Metric) {
 			gauge(queueShareDesc, float64(q.Share), l...)
 			gauge(queueGuaranteedDesc, g.Guaranteed(q), l...)
 			gauge(queueTurnDesc, seconds(q.WantMicros), l...)
+			gauge(queueLimitDesc, float64(q.Limit), l...)
+			gauge(queuePriorityDesc, float64(q.Priority), l...)
 			gauge(queueMultiGPUDesc, flag(q.MultiGPU), l...)
 			gauge(queueSlotDesc, seconds(q.SlotMicros), l...)
 			gauge(queueEnforcedDesc, flag(q.Enforced()), l...)

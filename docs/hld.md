@@ -1,6 +1,6 @@
 # DynaGPU High-Level Design
 
-_Written 2026-12-30. Describes the design as built through Stage 9 of [the plan](plan.md), except Stage 6 (limits and priority), which is designed but not built. The use cases and future features say for each item whether it works today._
+_Written 2026-12-30, updated 2026-12-31 for hard limits. Describes the design as built through Stage 9 of [the plan](plan.md). Of Stage 6, hard limits are built; priority and GPU time accounting are not. The use cases and future features say for each item whether it works today._
 
 ## Summary
 
@@ -10,7 +10,9 @@ It has three parts: a small helper library loaded into each GPU app, one agent p
 
 - **Built and run on a real GPU:** guaranteed shares, recovery when the agent dies, the Kubernetes path, status and metrics ([results](real-gpu-run.md)).
 - **Built, not yet run on real GPUs:** switching an app on several GPUs together.
-- **Not built:** hard limits, priority, and measuring how much GPU time each app really got.
+- **Built and run on a real GPU, 2026-12-31:** [hard limits](limits.md).
+- **Built, not yet measured on a real GPU:** [priority](priority.md).
+- **Not built:** measuring how much GPU time each app really got.
 
 ## Goals and non-goals
 
@@ -150,7 +152,7 @@ A job with a process on each GPU needs all its GPUs at the same moment. With `"m
 | --- | --- | --- | --- |
 | 1 | **Chatbot and nightly report on one GPU.** The chatbot stays fast while the report runs | Claims of 70 and 30 | Today |
 | 2 | **Several small models on one GPU.** Three inference services that each need a fraction | Claims of 60, 30, 10 | Today. Measured 60.0 / 30.0 / 10.0 |
-| 3 | **A training job next to a service.** Training loops that read a result every step wait for the GPU often | Shares | Works, but such an app can get less than its share, down to an equal split. Needs feature 4 below |
+| 3 | **A training job next to a service.** Training loops that read a result every step wait for the GPU often | Shares, and a limit on the other apps | Today. With shares alone such an app can drop to an equal split; with the other app limited to its share it got 70.2% of 70 |
 | 4 | **Batch job that uses the GPU when nobody else does.** Nightly work gets the whole GPU at night, a small share by day | A small share, such as 10 | Today. Idle time goes to whoever is busy |
 | 5 | **Canary of a new model version.** The new version gets a little GPU time beside the old one | 90 and 10 | Today. Measured 90.0 / 10.0 |
 | 6 | **One GPU split between teams.** Each team's pods get the team's part | Shares per claim | Today, per pod. Per-team totals need feature 11 |
@@ -161,21 +163,21 @@ A job with a process on each GPU needs all its GPUs at the same moment. With `"m
 | 11 | **Sharing without the crash risk of MPS.** One app crashing must not take the others down | Nothing extra | Today. Each app has its own context |
 | 12 | **Multi-GPU training beside single-GPU apps** | `"multiGPU": "align"` | Built. Not yet run on real GPUs |
 | 13 | **Seeing whether a share is really in force,** from the pod's own claim | `claimStatus.enabled` | Today |
-| 14 | **Capping a tenant** so it cannot use more than it pays for, even on an idle GPU | A limit | Needs Stage 6 (feature 2) |
-| 15 | **An urgent request jumps the queue.** A latency-critical service pauses the others for a moment | A priority | Needs Stage 6 (feature 3) |
+| 14 | **Capping a tenant** so it cannot use more than it pays for, even on an idle GPU | A limit | Today. Limits of 5 to 80% held within 1 point on an H100 |
+| 15 | **An urgent request jumps the queue.** A latency-critical service pauses the others for a moment | `priority: high`, and one call in the app per request | Built. The app must make the call; without it the neighbours only get shorter turns |
 | 16 | **Charging back GPU time** to teams by what they used | Usage metrics | Needs feature 1 |
 | 17 | **A lab or classroom.** Many students on a few GPUs, each with a small fair slice | Equal shares | Today, up to what fits in GPU memory. A 1/20 share waits up to 95 ms for a turn |
 | 18 | **Upgrading or removing DynaGPU without touching apps** | `helm uninstall` or upgrade | Today. Apps keep running on normal turns |
 
 ## Possible future features
 
-The first three are Stage 6 of the plan and are designed. The rest are ideas, in rough order of how much they would matter. None are built.
+The first three are Stage 6 of the plan. The rest are ideas, in rough order of how much they would matter. Hard limits (2) and priority (3) are built.
 
 | # | Feature | What it adds | Needs |
 | --- | --- | --- | --- |
 | 1 | **GPU time accounting** | How much GPU time each app really used, as metrics | A measuring method chosen on a real GPU |
-| 2 | **Hard limits** | An app is paused when it reaches its cap in a time window | 1 |
-| 3 | **Priority** | A high-priority app pauses the others when it has work (about 1 ms) | Pause and resume, which the helper already has |
+| 2 | **Hard limits** | **Built** ([Hard Limits](limits.md)): the app runs only in a slot of its own in each round. Still open: giving its unused slot to others | 1, for the open part |
+| 3 | **Priority** | **Built** ([Priority](priority.md)): the app says it has work with one call, and the others are paused. Still open: noticing work without the app's help | Pause and resume, which the helper already has |
 | 4 | **Share correction for apps that wait** | Lengthen the turn of an app that keeps giving its turn up, until its measured time matches its share | 1. The biggest gap found on the real GPU |
 | 5 | **Shortfall reporting** | `dgctl` and the claim say "got 50% of a 70% share", not just "turn in force" | 1 |
 | 6 | **Jobs across several pods** | Switch a distributed job's pods together, not only processes of one container | A way to name the group, such as a label |

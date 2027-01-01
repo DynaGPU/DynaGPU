@@ -369,3 +369,33 @@ func TestNewNeedsNodeName(t *testing.T) {
 		t.Error("New without a node name was accepted")
 	}
 }
+
+func TestLimitFromAnnotation(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  int
+	}{{"80", 80}, {"70", 70}, {" 100 ", 100}, {"60", 0}, {"101", 0}, {"half", 0}, {"", 0}} {
+		p := pod("chatbot", "chatbot-gpu", ctr{name: "server", claims: usesGPU, id: "aaa"})
+		p.Annotations = map[string]string{LimitAnnotation: tc.value}
+		h := start(t, Options{}, claim("chatbot-gpu", gpu("70")), p)
+		if g := h.managed("aaa", 70); g.Limit != tc.want {
+			t.Errorf("annotation %q with a share of 70: limit %d, want %d", tc.value, g.Limit, tc.want)
+		}
+	}
+	// No annotation, no limit.
+	h := start(t, Options{}, claim("chatbot-gpu", gpu("70")), pod("chatbot", "chatbot-gpu", ctr{name: "server", claims: usesGPU, id: "aaa"}))
+	if g := h.managed("aaa", 70); g.Limit != 0 {
+		t.Errorf("limit %d without the annotation", g.Limit)
+	}
+}
+
+func TestPriorityFromAnnotation(t *testing.T) {
+	for value, want := range map[string]int{"high": 1, " high ": 1, "normal": 0, "": 0, "urgent": 0} {
+		p := pod("chatbot", "chatbot-gpu", ctr{name: "server", claims: usesGPU, id: "aaa"})
+		p.Annotations = map[string]string{PriorityAnnotation: value}
+		h := start(t, Options{}, claim("chatbot-gpu", gpu("70")), p)
+		if g := h.managed("aaa", 70); g.Priority != want {
+			t.Errorf("annotation %q: priority %d, want %d", value, g.Priority, want)
+		}
+	}
+}

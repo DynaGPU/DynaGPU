@@ -14,11 +14,11 @@ DynaGPU gives each app that shares an NVIDIA GPU on Kubernetes **an agreed part 
 | **A memory limiter** | A paused app keeps its GPU memory. Every app on a GPU must fit in its memory together, and one app can use it all. See below |
 | **A GPU allocator or scheduler** | Your DRA driver and the Kubernetes scheduler decide which pod gets which GPU. DynaGPU reads the result |
 | **A way to run more work on a GPU** | Apps take turns. Switching costs GPU time: about 4% at 5 ms turns on an L40S. Two apps that could have run side by side may get less done in total |
-| **Hard limits or priority, yet** | Today it gives guaranteed shares: an app can use more when others are idle. Caps and priority are Stage 6 of the plan |
+| **Priority without the app's help** | [Priority](priority.md) pauses the other apps when an urgent app says it has work. The app has to say so, with one function call; DynaGPU cannot see work arrive |
 | **A measurement of GPU use, yet** | It shows what it set, not how much GPU time each app used |
 | **Low-latency at any share** | An app waits for the other apps' turns. On a GPU with a multi-GPU app switched together, it can wait tens of milliseconds |
 | **Tested widely on real GPUs** | The product has run on one H100 for one day. See [What DynaGPU Has Been Tested On](support-matrix.md) |
-| **A guarantee for apps that wait for the GPU** | A share is a turn length. An app that often has nothing queued gives up the rest of its turn, and on a fast GPU can end up with an equal split whatever its share ([measured](real-gpu-run.md#apps-that-wait)) |
+| **A guarantee for apps that wait for the GPU** | A share is a turn length. An app that often has nothing queued gives up the rest of its turn, and on a fast GPU can end up with an equal split whatever its share ([measured](real-gpu-run.md#apps-that-wait)). Limiting the other apps to their shares restores the split ([measured](limits.md#apps-that-wait)) |
 | **For other vendors' GPUs** | Only NVIDIA has a backend. The core is vendor-neutral and has [conformance tests](conformance.md) for the next one |
 | **Built on documented driver features** | It uses NVIDIA driver controls that are not officially documented. A driver update can break it; then it switches itself off on that node and says so |
 
