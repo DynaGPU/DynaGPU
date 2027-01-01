@@ -17,6 +17,7 @@ import (
 	"os"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -98,6 +99,8 @@ type Backend struct {
 	cfg Config
 	log *slog.Logger
 
+	probed atomic.Pointer[string] // the driver answer last logged by Probe
+
 	mu     sync.Mutex
 	conns  map[core.ProcessID]*conn
 	nextID core.ProcessID
@@ -133,7 +136,11 @@ func (b *Backend) Probe(context.Context) (core.Capabilities, error) {
 	if err != nil {
 		return core.Capabilities{}, fmt.Errorf("%w: %w", err, core.ErrUnsupported)
 	}
-	b.log.Info("NVIDIA driver", "version", version, "support", support.String())
+	// Probe is called more than once at start; say it once per answer.
+	seen := version + "/" + support.String()
+	if old := b.probed.Swap(&seen); old == nil || *old != seen {
+		b.log.Info("NVIDIA driver", "version", version, "support", support.String())
+	}
 	if support == DriverUnsupported && !b.cfg.AllowUntestedDriver {
 		return core.Capabilities{}, fmt.Errorf("NVIDIA driver %s is outside the checked range %d to %d: %w",
 			version, oldestBranch, newestBranch, core.ErrUnsupported)
@@ -334,6 +341,14 @@ func (b *Backend) serve(ctx context.Context, c *net.UnixConn, sink func(core.Eve
 			}
 		case shimproto.VerbGroups:
 			k.onGroups(m, sink)
+		case shimproto.VerbUrgent:
+			v, _ := m.Get("ms")
+			ms, err := strconv.ParseUint(v, 10, 32)
+			if err != nil {
+				k.log.Warn("shim sent an urgent message without a time")
+				continue
+			}
+			sink(core.Urgent{Process: k.id, For: time.Duration(ms) * time.Millisecond})
 		case shimproto.VerbReleased:
 			// The shim's lease ran out and it undid everything.
 			k.log.Warn("shim released its settings: the lease ran out")

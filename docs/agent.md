@@ -40,6 +40,7 @@ bin/dynagpu-agent --config agent.json --check
 | `lease` | `"1s"` | How long an app keeps its settings without hearing from the agent |
 | `cycle` | `"10ms"` | Length of one round of turns, when no turn would be below `minTurn` |
 | `minTurn` | `"5ms"` | The shortest turn given |
+| `priorityTurn` | `"2ms"` | The shortest turn on a GPU that has a high-priority app, 1 ms to `minTurn`. See [Priority](priority.md) |
 | `allowUntestedDriver` | `false` | Enforce on NVIDIA driver branches outside 535 to 620 |
 | `driverVersionPath` | `/sys/module/nvidia/version` | Where to read the driver version |
 | `metricsAddr` | none | Where to serve metrics and status, such as `"127.0.0.1:9494"`. Not served unless set. See [Seeing What DynaGPU Is Doing](visibility.md) |
@@ -60,6 +61,8 @@ bin/dynagpu-agent --config agent.json --check
 - A rule selects an app when **every** selector it sets (`pod`, `container`, `claim`) equals the app's tag.
 - Rules are tried in order and **the first match wins**, so put specific rules first.
 - `share` is 1 to 100, a percentage of the GPU's time when the GPU is busy.
+- `limit`, optional, is the most GPU time the app may have even when the GPU is idle: from the share to 100. See [Hard Limits](limits.md).
+- `priority`, optional, is `"high"` for an app whose work should not wait. See [Priority](priority.md).
 - The tags are what the app's environment says: `DYNAGPU_POD_UID`, `DYNAGPU_CONTAINER`, `DYNAGPU_CLAIM`. **An app can claim any tag it likes.** That is acceptable on one machine you control. With `shareSource` `"kubernetes"` the tags are not used at all.
 
 ### How shares become turns
@@ -168,5 +171,5 @@ Apps are never restarted for any of this. After an agent restart, the shims reco
 
 ## Not built yet
 
-- Hard limits and priority, and with them measured GPU time per app (Stage 6).
+- Measured GPU time per app. [Hard limits](limits.md) and [priority](priority.md) are built.
 - **Multi-GPU apps:** by default each GPU is planned by itself, and a job that needs all its GPUs at the same moment can run far below its share ([week 3, E11](../spike/results/week3.md#e11-nccl)). `"multiGPU": "align"` switches such a job on all its GPUs together, but that has not run on a real GPU yet: see [Apps That Use Several GPUs](multi-gpu.md).

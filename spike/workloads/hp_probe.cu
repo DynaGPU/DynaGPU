@@ -6,11 +6,16 @@
 // to pause (and waits for the reply), and resumes them after the result is
 // ready, which is how DynaGPU's priority feature would work.
 //
+// With --urgent <ms> it does what an app does with the product: it calls
+// dynagpu_urgent(<ms>) as the request arrives and does not wait for anything.
+// The agent then pauses the lower-priority apps, if this app has priority.
+//
 // Usage: hp_probe --requests 1000 --period-ms 10 [--iters 2000]
-//                 [--pause /tmp/lp1.sock,/tmp/lp2.sock] [--csv out.csv]
+//                 [--pause /tmp/lp1.sock,/tmp/lp2.sock] [--urgent 5] [--csv out.csv]
 // Output: p50/p90/p99/max of total latency, and of the pause step alone.
 
 #include <cuda_runtime.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -83,13 +88,19 @@ int main(int argc, char **argv) {
   int requests = 1000, iters = 2000;
   double period_ms = 10;
   std::string pause_list, csv;
+  unsigned urgent_ms = 0;
   for (int i = 1; i < argc; i++) {
     if (!strcmp(argv[i], "--requests")) requests = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--period-ms")) period_ms = atof(argv[++i]);
     else if (!strcmp(argv[i], "--iters")) iters = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--pause")) pause_list = argv[++i];
     else if (!strcmp(argv[i], "--csv")) csv = argv[++i];
+    else if (!strcmp(argv[i], "--urgent")) urgent_ms = (unsigned)atoi(argv[++i]);
   }
+
+  // Found only when DynaGPU's helper is loaded into this process.
+  int (*urgent)(unsigned) = (int (*)(unsigned))dlsym(RTLD_DEFAULT, "dynagpu_urgent");
+  if (urgent_ms && !urgent) fprintf(stderr, "--urgent: dynagpu_urgent not found, the helper is not loaded\n");
 
   std::vector<Peer> peers;
   if (!pause_list.empty()) {
@@ -134,6 +145,7 @@ int main(int argc, char **argv) {
     while (mono_us() < next) usleep(50);
     double t0 = mono_us();
     bool ok = true;
+    if (urgent_ms && urgent) ok &= urgent(urgent_ms) == 0;
     if (!peers.empty()) ok &= send_all(peers, "pause");
     double t1 = mono_us();
     small_work<<<blocks, threads, 0, s>>>(state, iters);

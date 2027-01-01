@@ -64,6 +64,17 @@ type Queue struct {
 	// µs, on a GPU with slots.
 	MultiGPU   bool  `json:"multiGPU,omitempty"`
 	SlotMicros int64 `json:"slotMicros,omitempty"`
+	// Limit is the most GPU time the app may have, out of 100, however
+	// idle the GPU is; 0 is no limit. OwnSlot is true when the app runs
+	// only in a slot of its own, with the other managed apps kept off:
+	// how a limit is enforced, and how a multi-GPU app is switched on its
+	// GPUs together.
+	Limit   int  `json:"limit,omitempty"`
+	OwnSlot bool `json:"ownSlot,omitempty"`
+	// Priority is 1 for a high-priority app. Urgent is true while the
+	// other apps on its GPUs are held off for it.
+	Priority int  `json:"priority,omitempty"`
+	Urgent   bool `json:"urgent,omitempty"`
 }
 
 // Identity says whose process a queue belongs to.
@@ -77,9 +88,30 @@ type Identity struct {
 }
 
 // Enforced reports whether the queue has the turn length its share calls
-// for.
+// for and, if it has a limit, the slot that holds it to the limit.
 func (q Queue) Enforced() bool {
-	return q.Managed && q.WantMicros > 0 && q.WantMicros == q.AppliedMicros
+	return q.Managed && q.WantMicros > 0 && q.WantMicros == q.AppliedMicros && (q.Limit == 0 || q.OwnSlot)
+}
+
+// Limited reports whether the GPU has an app that is held to a limit.
+func (g GPU) Limited() bool {
+	for _, q := range g.Queues {
+		if q.Limit > 0 && q.OwnSlot {
+			return true
+		}
+	}
+	return false
+}
+
+// SwitchedTogether reports whether the GPU has an app that is switched on
+// several GPUs together.
+func (g GPU) SwitchedTogether() bool {
+	for _, q := range g.Queues {
+		if q.MultiGPU && q.OwnSlot {
+			return true
+		}
+	}
+	return false
 }
 
 // Guaranteed is the part of the GPU's time the queue gets when every
@@ -94,13 +126,13 @@ func (g GPU) Guaranteed(q Queue) float64 {
 	}
 	// A GPU with slots: the app has the part of the round its slot is.
 	part := float64(q.SlotMicros) / float64(g.RoundMicros)
-	if q.MultiGPU {
+	if q.OwnSlot {
 		return part
 	}
 	// The apps that use only this GPU share their slot by turn length.
 	var turns int64
 	for _, o := range g.Queues {
-		if o.Managed && !o.MultiGPU {
+		if o.Managed && !o.OwnSlot {
 			turns += o.WantMicros
 		}
 	}
@@ -165,6 +197,8 @@ func (s *Source) Report() Report {
 			}
 			o.WantMicros, o.AppliedMicros = micros(q.Want), micros(q.Applied)
 			o.MultiGPU, o.SlotMicros = q.MultiGPU, micros(q.Slot)
+			o.Limit, o.OwnSlot = q.Limit, q.OwnSlot
+			o.Priority, o.Urgent = q.Priority, q.Urgent
 			if q.Err != nil {
 				o.Error = q.Err.Error()
 			}

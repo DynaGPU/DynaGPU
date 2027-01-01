@@ -53,10 +53,12 @@ If the agent will not serve this shim, it answers `bye reason=<word>` and closes
 ```
 shim -> agent   groups gpu=<uuid> n=<count>
 shim -> agent   released reason=lease
+shim -> agent   urgent ms=<milliseconds>
 ```
 
 - **`groups`** says how many compute GPU queues (channel groups) the app has on one GPU. It is sent after registering and again whenever the number changes, including down to 0. `gpu` is the GPU's UUID as `nvidia-smi` shows it, or `unknown` if the shim could not find it out.
 - **`released`** says the lease ran out and the shim has undone everything. The agent must send its settings again.
+- **`urgent`** says the app has work that should not wait, for about that long (1 to 1,000 ms). It is sent when the app calls the shim's one exported function, `dynagpu_urgent`. The agent acts on it only for an app with priority ([Priority](../priority.md)). It has no reply. The shim leaves out a repeat that comes before half of the last time has gone by.
 
 ## Commands
 
@@ -119,7 +121,8 @@ The shim looks only at NVIDIA driver calls that create or free objects, and at `
 - **Not a security boundary.** A hostile app can skip the shim or raise its own turn length.
 - **An app that closes every file descriptor** (some daemonising code does) also closes the shim's socket. The agent sees the app as gone; the app keeps running with normal turns.
 - **Fixed table sizes:** 64 queues, 64 channels per queue, 32 subdevices and 16 GPUs per process.
-- **No usage reporting yet.** How to measure each app's GPU time is still open; it will be added as a new command when [Stage 6](../plan.md) settles it.
+- **No usage reporting.** No usable way to measure each app's GPU time was found in the driver ([Hard Limits](../limits.md#how-gpu-time-is-measured-it-is-not)).
+- **`urgent` was added without a new protocol version.** An agent from before it logs the message as unknown and carries on.
 
 ## Still to check on a GPU
 

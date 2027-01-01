@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sort"
 	"strings"
@@ -55,6 +56,21 @@ type gangQueue struct {
 	q     QueueID
 	group string
 	share int
+	limit int // the most GPU time the app may have, out of 100; 0 is no limit
+}
+
+// LimitFunc says the most GPU time a queue's app may have, out of 100,
+// however idle the GPU is. 0 means no limit. Like ShareFunc, it must answer
+// from memory.
+type LimitFunc func(QueueID, ProcessInfo) int
+
+// slotGroup is the name an app goes by in the slots. An app with a limit
+// that is a process by itself still needs one.
+func slotGroup(q QueueID, group string) string {
+	if group == "" {
+		return fmt.Sprintf("process/%d", q.Process)
+	}
+	return group
 }
 
 // gangSlot is one part of a set's round: who is kept off the GPUs in it.
@@ -83,6 +99,15 @@ type gangPlan struct {
 	// open is, for each GPU with slots, how long in a round its apps that
 	// use one GPU are not kept off it.
 	open map[string]time.Duration
+}
+
+// slotOf is the slot of an app that has one of its own.
+func (p *gangPlan) slotOf(group string) (time.Duration, bool) {
+	if p == nil {
+		return 0, false
+	}
+	d, ok := p.gangs[group]
+	return d, ok
 }
 
 func (p *gangPlan) same(o *gangPlan) bool {
@@ -128,9 +153,28 @@ func sameSlots(a, b gangSet) bool {
 // that has the slot does not use it.
 //
 // A gang with no other managed app on its GPUs needs no slots at all.
+//
+// An app with a limit is given slots in the same way, on one GPU or on
+// several: it runs only in its own slot, with the other managed apps kept
+// off, so the slot is all the GPU time it can have. Its slot is its share,
+// plus what no other app on its GPUs was promised, up to its limit. What is
+// then left of the round goes to the slot of the apps without a limit; with
+// none of those, the GPU idles there. A round on GPUs with a limit always
+// stands for 100, so a slot is the same part of wall-clock time as of the
+// round.
+//
+// Without cfg.Align only apps with a limit get slots.
 func planGangs(queues []gangQueue, cfg GangConfig) *gangPlan {
 	gpusOf := map[string]map[string]bool{}
-	for _, q := range queues {
+	limitOf := map[string]int{}
+	for i := range queues {
+		q := &queues[i]
+		if q.limit > 0 {
+			q.group = slotGroup(q.q, q.group)
+			if l, ok := limitOf[q.group]; !ok || q.limit < l {
+				limitOf[q.group] = q.limit
+			}
+		}
 		if q.group == "" {
 			continue
 		}
@@ -152,7 +196,7 @@ func planGangs(queues []gangQueue, cfg GangConfig) *gangPlan {
 	}
 	isGang := map[string]bool{}
 	for group, gpus := range gpusOf {
-		if len(gpus) < 2 {
+		if limitOf[group] == 0 && (len(gpus) < 2 || !cfg.Align) {
 			continue
 		}
 		isGang[group] = true
@@ -187,7 +231,11 @@ func planGangs(queues []gangQueue, cfg GangConfig) *gangPlan {
 		}
 		b.gpus[q.q.GPU] = true
 		if isGang[q.group] {
-			b.weight[q.group] = max(b.weight[q.group], q.share)
+			w := max(b.weight[q.group], q.share)
+			if l := limitOf[q.group]; l > 0 && w > l {
+				w = l
+			}
+			b.weight[q.group] = w
 		} else {
 			b.rest[q.q.GPU] += q.share
 		}
@@ -204,12 +252,46 @@ func planGangs(queues []gangQueue, cfg GangConfig) *gangPlan {
 		for _, w := range b.weight {
 			set.weight += w
 		}
+		limited := false
 		for _, g := range set.gangs {
 			plan.gangs[g] = 0
+			limited = limited || limitOf[g] > 0
 		}
-		if len(set.gangs) > 1 || rest > 0 {
+		window, minSlot := cfg.Window, cfg.MinSlot
+		if limited {
+			// Hand out what nobody was promised: first to the apps
+			// that may use more than their share, the rest to the
+			// slot of the apps without a limit.
+			spare := 100 - set.weight
+			for _, g := range set.gangs {
+				if l := limitOf[g]; spare > 0 && l > b.weight[g] {
+					add := min(spare, l-b.weight[g])
+					b.weight[g] += add
+					spare -= add
+				}
+			}
+			if spare > 0 {
+				rest += spare
+			}
+			if set.weight < 100 {
+				set.weight = 100
+			}
+			// A slot cut off at the shortest length would be longer
+			// than the limit allows. Make the whole round longer.
+			smallest := rest
+			for _, w := range b.weight {
+				if smallest == 0 || w > 0 && w < smallest {
+					smallest = w
+				}
+			}
+			if s := window * time.Duration(smallest) / time.Duration(set.weight); smallest > 0 && s < minSlot {
+				window = minSlot * time.Duration(set.weight) / time.Duration(smallest)
+			}
+			minSlot = 0
+		}
+		if len(set.gangs) > 1 || rest > 0 || limited {
 			slot := func(gang string, weight int) {
-				s := gangSlot{gang: gang, length: max(cfg.Window*time.Duration(weight)/time.Duration(set.weight), cfg.MinSlot)}
+				s := gangSlot{gang: gang, length: max(window*time.Duration(weight)/time.Duration(set.weight), minSlot)}
 				for _, q := range queues {
 					if _, tied := parent[q.q.GPU]; !tied || find(q.q.GPU) != root || q.group == gang && gang != "" {
 						continue
@@ -281,7 +363,24 @@ type gangRunner struct {
 	plan    *gangPlan
 	live    map[QueueID]bool // every queue there is; nil until the first plan
 	resets  []QueueID        // queues whose settings the backend dropped
+	holds   []gangHold
 	changed chan struct{}
+}
+
+// gangHold is an urgent app's claim on its GPUs for a short time: the
+// queues to keep off, and the queues to let run whatever the slots say.
+type gangHold struct {
+	pause, run []QueueID
+	until      time.Time
+}
+
+// hold keeps pause off the GPU and run on it until the given time, over
+// whatever the slots say. A later hold for the same queues extends it.
+func (r *gangRunner) hold(pause, run []QueueID, until time.Time) {
+	r.mu.Lock()
+	r.holds = append(r.holds, gangHold{pause, run, until})
+	r.mu.Unlock()
+	r.poke()
 }
 
 func newGangRunner(b Backend, o Observer, log *slog.Logger) *gangRunner {
@@ -340,6 +439,14 @@ func (r *gangRunner) run(ctx context.Context) {
 		r.mu.Lock()
 		plan, live, resets := r.plan, r.live, r.resets
 		r.resets = nil
+		now := time.Now()
+		var holds []gangHold
+		for _, h := range r.holds {
+			if h.until.After(now) {
+				holds = append(holds, h)
+			}
+		}
+		r.holds = holds
 		r.mu.Unlock()
 		for _, q := range resets {
 			delete(paused, q)
@@ -351,7 +458,6 @@ func (r *gangRunner) run(ctx context.Context) {
 				}
 			}
 		}
-		now := time.Now()
 		keep := map[string]bool{}
 		if plan != nil {
 			for _, s := range plan.sets {
@@ -387,6 +493,24 @@ func (r *gangRunner) run(ctx context.Context) {
 				want[q] = true
 			}
 		}
+		// An urgent app goes over the slots: its neighbours are off, and
+		// it is on, until its hold ends.
+		var holdEnds time.Time
+		for _, h := range holds {
+			for _, q := range h.pause {
+				if live == nil || live[q] {
+					want[q] = true
+				}
+			}
+			if holdEnds.IsZero() || h.until.Before(holdEnds) {
+				holdEnds = h.until
+			}
+		}
+		for _, h := range holds {
+			for _, q := range h.run {
+				delete(want, q)
+			}
+		}
 		call := func(q QueueID, pause bool) {
 			if busy[q] {
 				return // one call at a time for a queue; look again when it is back
@@ -420,6 +544,9 @@ func (r *gangRunner) run(ctx context.Context) {
 		var next time.Time
 		if again.After(now) {
 			next = again
+		}
+		if !holdEnds.IsZero() && (next.IsZero() || holdEnds.Before(next)) {
+			next = holdEnds
 		}
 		for _, s := range sets {
 			if next.IsZero() || s.ends.Before(next) {

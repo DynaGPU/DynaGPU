@@ -27,8 +27,11 @@ const (
 	VerbHello    = "hello"
 	VerbGroups   = "groups"
 	VerbReleased = "released"
-	VerbOK       = "ok"
-	VerbErr      = "err"
+	// VerbUrgent: the app has work that should not wait, for about "ms"
+	// milliseconds. Sent when the app calls dynagpu_urgent.
+	VerbUrgent = "urgent"
+	VerbOK     = "ok"
+	VerbErr    = "err"
 )
 
 // Verbs sent by the agent.

@@ -12,6 +12,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -55,6 +56,13 @@ type Grant struct {
 	Managed bool
 	// Share of a GPU's time, 1 to 100, when Managed.
 	Share int
+	// Limit is the most GPU time the container may have, however idle the
+	// GPU is, from the pod's LimitAnnotation; 0 is no limit.
+	Limit int
+	// Priority is 1 when the pod's PriorityAnnotation says "high", else 0.
+	Priority int
+	// Group is the pod's GroupAnnotation: the job the pod is one part of.
+	Group string
 	// Claim is the ResourceClaim the share comes from, when Managed.
 	Claim string
 	// Reason says why not, when not Managed.
@@ -306,6 +314,35 @@ func (s *State) setClaimUsers(podUID string, claimKeys map[string]bool) {
 	}
 }
 
+// GroupAnnotation is the pod annotation that names the job a pod is one
+// part of. The pods of a namespace with the same value are one app: on a
+// node where they use several GPUs they can be switched on them together.
+const GroupAnnotation = "dynagpu.io/group"
+
+// PriorityAnnotation is the pod annotation that says the pod's GPU work
+// should not wait: "high". When such an app says it has work, the other
+// apps on its GPUs are paused for it.
+const PriorityAnnotation = "dynagpu.io/priority"
+
+// LimitAnnotation is the pod annotation for the most GPU time each of its containers
+// with a share may have, out of 100, however idle the GPU is. It must be at
+// least the share; a value that is not is ignored, and logged.
+const LimitAnnotation = "dynagpu.io/compute-limit"
+
+func (s *State) limit(pod *corev1.Pod, share int) int {
+	v, ok := pod.Annotations[LimitAnnotation]
+	if !ok {
+		return 0
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil || n < share || n > 100 {
+		s.opts.Logger.Warn("ignoring the pod's limit: it must be a whole number from the share to 100",
+			"pod", pod.Namespace+"/"+pod.Name, "annotation", LimitAnnotation, "value", v, "share", share)
+		return 0
+	}
+	return n
+}
+
 // grant works out what one container was given.
 func (s *State) grant(ctx context.Context, pod *corev1.Pod, c *corev1.Container) (Grant, []string, error) {
 	g := Grant{PodUID: string(pod.UID), Namespace: pod.Namespace, Pod: pod.Name, Container: c.Name}
@@ -366,6 +403,18 @@ func (s *State) grant(ctx context.Context, pod *corev1.Pod, c *corev1.Container)
 		g.Reason = "its GPUs have different shares, which is not supported yet"
 	default:
 		g.Managed, g.Share, g.Claim = true, shares[0].share, shares[0].claim
+		g.Limit = s.limit(pod, g.Share)
+		g.Group = strings.TrimSpace(pod.Annotations[GroupAnnotation])
+		if v, ok := pod.Annotations[PriorityAnnotation]; ok {
+			switch strings.TrimSpace(v) {
+			case "high":
+				g.Priority = 1
+			case "", "normal", "low":
+			default:
+				s.opts.Logger.Warn(`ignoring the pod's priority: it must be "high", "normal" or "low"`,
+					"pod", pod.Namespace+"/"+pod.Name, "annotation", PriorityAnnotation, "value", v)
+			}
+		}
 	}
 	return g, keys, nil
 }

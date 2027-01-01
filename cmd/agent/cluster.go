@@ -100,10 +100,30 @@ func (c *cluster) share(q core.QueueID, p core.ProcessInfo) (int, bool) {
 
 // group is the engine's GroupFunc: the processes of one container are one
 // app, whichever GPUs they are on.
+func (c *cluster) priority(_ core.QueueID, p core.ProcessInfo) int {
+	g, _, ok := c.grant(p.PID)
+	if !ok || !g.Managed {
+		return 0
+	}
+	return g.Priority
+}
+
+func (c *cluster) limit(_ core.QueueID, p core.ProcessInfo) int {
+	g, _, ok := c.grant(p.PID)
+	if !ok || !g.Managed {
+		return 0
+	}
+	return g.Limit
+}
+
 func (c *cluster) group(_ core.QueueID, p core.ProcessInfo) string {
 	g, _, ok := c.grant(p.PID)
 	if !ok || !g.Managed {
 		return ""
+	}
+	if g.Group != "" {
+		// Pods of one job: one app, whichever pod a process is in.
+		return "group/" + g.Namespace + "/" + g.Group
 	}
 	return g.PodUID + "/" + g.Container
 }

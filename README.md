@@ -126,7 +126,7 @@ There are two separate paths:
 
 - It recalculates turns whenever an app starts or stops.
 - It measures each app's GPU time and pauses an app that hits its limit until the next time window.
-- When a high-priority app wakes up, it pauses lower-priority apps right away.
+- When a high-priority app says it has work, it pauses lower-priority apps right away.
 - It renews a safety lease for every app. If DynaGPU stops, paused apps resume on their own.
 - It publishes metrics, so you can see who got how much GPU time.
 
@@ -323,7 +323,7 @@ DynaGPU is built to **fail open**: if anything goes wrong, your GPU goes back to
 - **Switching costs some GPU time.** On an L40S, 1 ms turns lost 10–13% of total throughput and 5 ms turns about 4%. That's why turns stay at 5 ms or longer.
 - **Limits are measured in GPU time, not work.** An app capped at 40% gets 40% of the GPU's time. If it runs alone, it may do a few percent more work in that time, because a GPU that is paused part of the time stays cooler and runs at a higher clock ([week-3 results](spike/results/week3.md#e9-hard-caps)).
 - **Apps that use several GPUs must switch on all of them together.** If each GPU takes turns on its own clock, a 2-GPU training job with a 70% share ran at only 35% of its speed. With turns lined up across GPUs, it ran at 70% ([week-3 results](spike/results/week3.md#e11-nccl)). DynaGPU can schedule such apps as a group ([Apps That Use Several GPUs](docs/multi-gpu.md)); that part is off by default until it has run on real GPUs.
-- **A share only holds while the app keeps the GPU busy.** A share is a turn length. An app that often waits for the GPU gives up the rest of its turn each time. On an H100, a PyTorch loop that waited every 16 steps got 50% with a share of 70; the same loop without the waits got 70.3% ([first run on a real GPU](docs/real-gpu-run.md#apps-that-wait)). Measuring each app's GPU time and correcting for this is planned, not built.
+- **A share only holds while the app keeps the GPU busy.** A share is a turn length. An app that often waits for the GPU gives up the rest of its turn each time. On an H100, a PyTorch loop that waited every 16 steps got 50% with a share of 70; the same loop without the waits got 70.3% ([first run on a real GPU](docs/real-gpu-run.md#apps-that-wait)). Limiting the other apps on the GPU to their shares restores the split: 70.2% with the smaller app limited to 30 ([Hard Limits](docs/limits.md#apps-that-wait)).
 - **Pausing an app takes about 0.4 ms,** so an urgent request waits about 1 ms for the GPU instead of the usual few microseconds.
 - **Memory doesn't take turns.** A paused app keeps its memory, so all apps on a GPU must fit in memory together.
 - **DynaGPU relies on driver controls that aren't officially documented.** It ships with a list of tested driver versions and switches itself off safely on anything else.
@@ -338,7 +338,7 @@ DynaGPU is built to **fail open**: if anything goes wrong, your GPU goes back to
 
 How to install it, and how to try it without a GPU: [Installing DynaGPU on Kubernetes](docs/install.md).
 
-What has and has not been tested: [What DynaGPU Has Been Tested On](docs/support-matrix.md). The product's first run on a real GPU: [results](docs/real-gpu-run.md). What it does not do: [What DynaGPU Is, and What It Is Not](docs/scope.md). The design, use cases and possible future features: [High-Level Design](docs/hld.md).
+What has and has not been tested: [What DynaGPU Has Been Tested On](docs/support-matrix.md). The product's first run on a real GPU: [results](docs/real-gpu-run.md). Hard limits: [Hard Limits](docs/limits.md). Priority: [Priority](docs/priority.md). What it does not do: [What DynaGPU Is, and What It Is Not](docs/scope.md). The design, use cases and possible future features: [High-Level Design](docs/hld.md).
 
 ## Roadmap
 
@@ -346,7 +346,7 @@ What has and has not been tested: [What DynaGPU Has Been Tested On](docs/support
 | --- | --- | --- |
 | 0. Feasibility test (3 weeks) | Prove on one GPU that turn lengths give the agreed shares, pausing is fast, and paused work resumes correctly | Done: go ([week 1](spike/results/week1.md), [week 2](spike/results/week2.md), [week 3](spike/results/week3.md)) |
 | 1. First release | Node agent, helper and NRI plugin, with guaranteed shares | Built. Passes in a test cluster with a fake GPU; not yet tested on a real GPU |
-| 2. Limits and priority | Hard limits per time window and instant pausing for urgent work | Planned |
+| 2. Limits and priority | Hard limits per time window and instant pausing for urgent work | Hard limits are built and held within 1 point on an H100 ([Hard Limits](docs/limits.md)). Priority is built; the app has to say when it has urgent work, with one function call ([Priority](docs/priority.md)) |
 | 3. Visibility | Metrics, a ready-made dashboard and the command-line tool | Metrics, dashboard and `dgctl` built for shares, with a fake GPU. Measured GPU time waits for phase 2 |
 | 4. Multi-GPU and standards | Switch multi-GPU apps on all their GPUs together (tested on 2 GPUs), and propose a standard `compute` capacity for DRA | Switching together is built and off by default ([how](docs/multi-gpu.md)); tested with a fake driver, not yet on a real GPU. The proposal is not written |
 

@@ -39,6 +39,11 @@ func render(w io.Writer, r status.Report) {
 			say(w, "  cycle %s, shares add up to %d\n", micros(g.CycleMicros), g.TotalShare)
 		}
 		switch {
+		case g.Aligned && g.RoundMicros > 0 && !g.SwitchedTogether():
+			say(w, "  apps with a limit run only in slots of their own, in rounds of %s\n", micros(g.RoundMicros))
+			if g.SlotWeight > 100 {
+				say(w, "  the slots stand for %d: OVER 100, every app here gets less than it asked for\n", g.SlotWeight)
+			}
 		case g.Aligned && g.RoundMicros == 0:
 			say(w, "  an app here uses several GPUs and has them to itself\n")
 		case g.Aligned && g.SlotWeight > 100:
@@ -80,9 +85,18 @@ func state(g status.GPU, q status.Queue) string {
 	switch {
 	case q.Error != "":
 		return "FAILING: " + q.Error
-	case q.Enforced() && q.MultiGPU && q.SlotMicros > 0:
+	case q.Enforced() && q.Priority > 0 && q.Limit == 0 && (!q.MultiGPU || q.OwnSlot):
+		if q.Urgent {
+			return "ok, high priority: the others are paused for it now"
+		}
+		return "ok, high priority"
+	case q.Managed && q.Limit > 0 && !q.OwnSlot:
+		return fmt.Sprintf("LIMIT of %d%% NOT ENFORCED", q.Limit)
+	case q.Enforced() && q.Limit > 0 && g.RoundMicros > 0:
+		return fmt.Sprintf("ok, held to %s in every %s (limit %d%%)", micros(q.SlotMicros), micros(g.RoundMicros), q.Limit)
+	case q.Enforced() && q.MultiGPU && q.OwnSlot && q.SlotMicros > 0:
 		return "ok, " + micros(q.SlotMicros) + " on all its GPUs at once"
-	case q.Enforced() && q.MultiGPU && !g.Aligned:
+	case q.Enforced() && q.MultiGPU && !q.OwnSlot:
 		return "turn ok, but its GPUs switch apart: see multiGPU"
 	case q.Enforced():
 		return "ok"

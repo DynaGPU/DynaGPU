@@ -1,0 +1,9 @@
+=== RUN   TestSoak
+    soak_test.go:85: soak for 10m0s, seed 1798728417381463863, 1 GPU(s), real workload: true
+    soak_test.go:144: steps: map[agent killed:907 agent stopped:439 app ended:3318 app started:3318 reload:482 wait:477]
+    soak_test.go:145: agent at the start: map[go_goroutines:13 process_open_fds:9 process_resident_memory_bytes:2.8622848e+07]
+    soak_test.go:146: agent at the end:   map[go_goroutines:14 process_open_fds:9 process_resident_memory_bytes:3.0588928e+07]
+    soak_test.go:147: slowest control calls: 0 of 249 took over 50 ms (since the agent last started)
+--- PASS: TestSoak (600.10s)
+PASS
+ok  	github.com/DynaGPU/DynaGPU/test/soak	600.107s

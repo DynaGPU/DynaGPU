@@ -35,7 +35,7 @@ func describe(p *gangPlan) string {
 }
 
 func TestPlanGangs(t *testing.T) {
-	cfg := GangConfig{Window: 100 * time.Millisecond, MinSlot: 10 * time.Millisecond}
+	cfg := GangConfig{Align: true, Window: 100 * time.Millisecond, MinSlot: 10 * time.Millisecond}
 	for _, tc := range []struct {
 		name   string
 		queues []gangQueue
@@ -123,7 +123,7 @@ set g2,g3 round=100ms weight=100
 }
 
 func TestGangPlanSame(t *testing.T) {
-	cfg := GangConfig{Window: 100 * time.Millisecond, MinSlot: 10 * time.Millisecond}
+	cfg := GangConfig{Align: true, Window: 100 * time.Millisecond, MinSlot: 10 * time.Millisecond}
 	qs := []gangQueue{gq(1, "g0", "x", 70), gq(2, "g1", "x", 70), gq(3, "g0", "a", 30)}
 	a, b := planGangs(qs, cfg), planGangs(qs, cfg)
 	if !a.same(b) || a.same(nil) || !(*gangPlan)(nil).same(nil) {
@@ -132,5 +132,83 @@ func TestGangPlanSame(t *testing.T) {
 	qs[2].share = 40
 	if a.same(planGangs(qs, cfg)) {
 		t.Error("a changed share must change the plan")
+	}
+}
+
+func lq(proc int, gpu, group string, share, limit int) gangQueue {
+	q := gq(proc, gpu, group, share)
+	q.limit = limit
+	return q
+}
+
+func TestPlanLimits(t *testing.T) {
+	cfg := GangConfig{Window: 100 * time.Millisecond, MinSlot: 10 * time.Millisecond}
+	for _, tc := range []struct {
+		name   string
+		queues []gangQueue
+		want   string
+	}{
+		{"alone: the GPU idles for the rest of the round",
+			[]gangQueue{lq(1, "g0", "c", 40, 40)},
+			`set g0 round=100ms weight=100
+  c 40ms off: 
+  (others) 60ms off: 1@g0`},
+		{"a busy neighbour is kept off in the capped app's slot",
+			[]gangQueue{lq(1, "g0", "c", 30, 30), gq(2, "g0", "n", 70)},
+			`set g0 round=100ms weight=100
+  c 30ms off: 2@g0
+  (others) 70ms off: 1@g0`},
+		{"a limit above the share takes what nobody was promised, and no more",
+			[]gangQueue{lq(1, "g0", "c", 30, 50), gq(2, "g0", "n", 40)},
+			`set g0 round=100ms weight=100
+  c 50ms off: 2@g0
+  (others) 50ms off: 1@g0`},
+		{"a limit above the share, with everything promised, is the share",
+			[]gangQueue{lq(1, "g0", "c", 30, 50), gq(2, "g0", "n", 70)},
+			`set g0 round=100ms weight=100
+  c 30ms off: 2@g0
+  (others) 70ms off: 1@g0`},
+		{"a limit below the share wins",
+			[]gangQueue{lq(1, "g0", "c", 60, 20)},
+			`set g0 round=100ms weight=100
+  c 20ms off: 
+  (others) 80ms off: 1@g0`},
+		{"a small limit makes the round longer, not the slot",
+			[]gangQueue{lq(1, "g0", "c", 5, 5)},
+			`set g0 round=200ms weight=100
+  c 10ms off: 
+  (others) 190ms off: 1@g0`},
+		{"two capped apps each have a slot",
+			[]gangQueue{lq(1, "g0", "a", 20, 20), lq(2, "g0", "b", 30, 30)},
+			`set g0 round=100ms weight=100
+  a 20ms off: 2@g0
+  b 30ms off: 1@g0
+  (others) 50ms off: 1@g0 2@g0`},
+		{"a process by itself can have a limit",
+			[]gangQueue{lq(7, "g0", "", 40, 40)},
+			`set g0 round=100ms weight=100
+  process/7 40ms off: 
+  (others) 60ms off: 7@g0`},
+		{"without align, an app on two GPUs gets no slots, and a capped app on one of them does",
+			[]gangQueue{gq(1, "g0", "train", 50), gq(2, "g1", "train", 50), lq(3, "g1", "c", 50, 50)},
+			`set g1 round=100ms weight=100
+  c 50ms off: 2@g1
+  (others) 50ms off: 3@g1`},
+		{"a capped app on two GPUs is switched on both together",
+			[]gangQueue{lq(1, "g0", "c", 40, 40), lq(2, "g1", "c", 40, 40), gq(3, "g1", "n", 60)},
+			`set g0,g1 round=100ms weight=100
+  c 40ms off: 3@g1
+  (others) 60ms off: 1@g0 2@g1`},
+		{"shares over 100: every slot shrinks, so the limit still holds",
+			[]gangQueue{lq(1, "g0", "c", 50, 50), gq(2, "g0", "n", 75)},
+			`set g0 round=100ms weight=125
+  c 40ms off: 2@g0
+  (others) 60ms off: 1@g0`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := describe(planGangs(tc.queues, cfg)); got != tc.want {
+				t.Errorf("got:\n%s\nwant:\n%s", got, tc.want)
+			}
+		})
 	}
 }
