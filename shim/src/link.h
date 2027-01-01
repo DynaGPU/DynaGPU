@@ -18,6 +18,11 @@ void link_start(void);
 // call with g_mu held.
 void link_wake(void);
 
+// The app has work that should not wait, for about ms milliseconds: tell the
+// agent. Returns 0 if the agent was told (or already knows), -1 if there is
+// no agent. Called from the app's own threads; never blocks on the agent.
+int link_urgent(unsigned ms);
+
 // After fork, in the child: the thread did not survive, so start clean.
 void link_reset_after_fork(void);
 

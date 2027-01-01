@@ -11,7 +11,8 @@ It has three parts: a small helper library loaded into each GPU app, one agent p
 - **Built and run on a real GPU:** guaranteed shares, recovery when the agent dies, the Kubernetes path, status and metrics ([results](real-gpu-run.md)).
 - **Built, not yet run on real GPUs:** switching an app on several GPUs together.
 - **Built and run on a real GPU, 2026-12-31:** [hard limits](limits.md).
-- **Not built:** priority, and measuring how much GPU time each app really got.
+- **Built, not yet measured on a real GPU:** [priority](priority.md).
+- **Not built:** measuring how much GPU time each app really got.
 
 ## Goals and non-goals
 
@@ -163,20 +164,20 @@ A job with a process on each GPU needs all its GPUs at the same moment. With `"m
 | 12 | **Multi-GPU training beside single-GPU apps** | `"multiGPU": "align"` | Built. Not yet run on real GPUs |
 | 13 | **Seeing whether a share is really in force,** from the pod's own claim | `claimStatus.enabled` | Today |
 | 14 | **Capping a tenant** so it cannot use more than it pays for, even on an idle GPU | A limit | Today. Limits of 5 to 80% held within 1 point on an H100 |
-| 15 | **An urgent request jumps the queue.** A latency-critical service pauses the others for a moment | A priority | Needs Stage 6 (feature 3) |
+| 15 | **An urgent request jumps the queue.** A latency-critical service pauses the others for a moment | `priority: high`, and one call in the app per request | Built. The app must make the call; without it the neighbours only get shorter turns |
 | 16 | **Charging back GPU time** to teams by what they used | Usage metrics | Needs feature 1 |
 | 17 | **A lab or classroom.** Many students on a few GPUs, each with a small fair slice | Equal shares | Today, up to what fits in GPU memory. A 1/20 share waits up to 95 ms for a turn |
 | 18 | **Upgrading or removing DynaGPU without touching apps** | `helm uninstall` or upgrade | Today. Apps keep running on normal turns |
 
 ## Possible future features
 
-The first three are Stage 6 of the plan. The rest are ideas, in rough order of how much they would matter. Only hard limits (2) are built.
+The first three are Stage 6 of the plan. The rest are ideas, in rough order of how much they would matter. Hard limits (2) and priority (3) are built.
 
 | # | Feature | What it adds | Needs |
 | --- | --- | --- | --- |
 | 1 | **GPU time accounting** | How much GPU time each app really used, as metrics | A measuring method chosen on a real GPU |
 | 2 | **Hard limits** | **Built** ([Hard Limits](limits.md)): the app runs only in a slot of its own in each round. Still open: giving its unused slot to others | 1, for the open part |
-| 3 | **Priority** | A high-priority app pauses the others when it has work (about 1 ms) | Pause and resume, which the helper already has |
+| 3 | **Priority** | **Built** ([Priority](priority.md)): the app says it has work with one call, and the others are paused. Still open: noticing work without the app's help | Pause and resume, which the helper already has |
 | 4 | **Share correction for apps that wait** | Lengthen the turn of an app that keeps giving its turn up, until its measured time matches its share | 1. The biggest gap found on the real GPU |
 | 5 | **Shortfall reporting** | `dgctl` and the claim say "got 50% of a 70% share", not just "turn in force" | 1 |
 | 6 | **Jobs across several pods** | Switch a distributed job's pods together, not only processes of one container | A way to name the group, such as a label |

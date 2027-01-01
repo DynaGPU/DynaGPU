@@ -59,6 +59,8 @@ type Grant struct {
 	// Limit is the most GPU time the container may have, however idle the
 	// GPU is, from the pod's LimitAnnotation; 0 is no limit.
 	Limit int
+	// Priority is 1 when the pod's PriorityAnnotation says "high", else 0.
+	Priority int
 	// Claim is the ResourceClaim the share comes from, when Managed.
 	Claim string
 	// Reason says why not, when not Managed.
@@ -310,6 +312,11 @@ func (s *State) setClaimUsers(podUID string, claimKeys map[string]bool) {
 	}
 }
 
+// PriorityAnnotation is the pod annotation that says the pod's GPU work
+// should not wait: "high". When such an app says it has work, the other
+// apps on its GPUs are paused for it.
+const PriorityAnnotation = "dynagpu.io/priority"
+
 // LimitAnnotation is the pod annotation for the most GPU time each of its containers
 // with a share may have, out of 100, however idle the GPU is. It must be at
 // least the share; a value that is not is ignored, and logged.
@@ -390,6 +397,16 @@ func (s *State) grant(ctx context.Context, pod *corev1.Pod, c *corev1.Container)
 	default:
 		g.Managed, g.Share, g.Claim = true, shares[0].share, shares[0].claim
 		g.Limit = s.limit(pod, g.Share)
+		if v, ok := pod.Annotations[PriorityAnnotation]; ok {
+			switch strings.TrimSpace(v) {
+			case "high":
+				g.Priority = 1
+			case "", "normal", "low":
+			default:
+				s.opts.Logger.Warn(`ignoring the pod's priority: it must be "high", "normal" or "low"`,
+					"pod", pod.Namespace+"/"+pod.Name, "annotation", PriorityAnnotation, "value", v)
+			}
+		}
 	}
 	return g, keys, nil
 }

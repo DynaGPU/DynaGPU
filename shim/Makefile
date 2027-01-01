@@ -25,14 +25,14 @@ SAN    := -fsanitize=address,undefined -fno-sanitize-recover=all
 
 all: $(B)/libdynagpu.so
 
-# Only ioctl is exported: everything else stays private to the library, so
-# it cannot clash with the app's own symbols.
+# Only ioctl and dynagpu_urgent are exported: everything else stays private
+# to the library, so it cannot clash with the app's own symbols.
 $(B)/libdynagpu.so: $(SRC) $(HDR)
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) $(WARN) -std=gnu11 -fPIC -shared -fvisibility=hidden \
 	    -DDYNAGPU_SHIM_VERSION='"$(VERSION)"' $(INC) -Isrc -o $@ $(SRC) -ldl -lpthread
-	@test "$$(nm -D --defined-only $@ | awk '$$2=="T"{print $$3}' | tr '\n' ' ')" = "ioctl " \
-	    || { echo "the shim must export ioctl and nothing else:"; nm -D --defined-only $@; exit 1; }
+	@test "$$(nm -D --defined-only $@ | awk '$$2=="T"{print $$3}' | tr '\n' ' ')" = "dynagpu_urgent ioctl " \
+	    || { echo "the shim must export ioctl, dynagpu_urgent and nothing else:"; nm -D --defined-only $@; exit 1; }
 
 $(B)/test_track: test/test_track.c src/track.c src/track.h
 	@mkdir -p $(B)
@@ -52,7 +52,7 @@ $(B)/libfakedrv.so: test/fakedrv.c
 
 $(B)/fakeapp: test/fakeapp.c
 	@mkdir -p $(B)
-	$(CC) -O1 -g $(WARN) -std=gnu11 $(INC) -o $@ $<
+	$(CC) -O1 -g $(WARN) -std=gnu11 $(INC) -o $@ $< -ldl
 
 test-e2e: $(B)/libdynagpu.so $(B)/libfakedrv.so $(B)/fakeapp
 	cd .. && DYNAGPU_E2E_DIR=$(abspath $(B)) go test -count=1 -race ./shim/test/e2e/... ./pkg/backend/nvidia/... ./cmd/agent/...

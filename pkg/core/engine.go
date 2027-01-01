@@ -34,6 +34,18 @@ type EngineConfig struct {
 	// Limits says the most GPU time an app may have. An app with a limit
 	// runs only in a slot of its own; see planGangs. Default: no limits.
 	Limits LimitFunc
+	// Priorities says how urgent an app's work is: 0 for most, more for an
+	// app whose requests should not wait. When such an app says it has
+	// work (an Urgent event), the apps below it on its GPUs are paused
+	// until the work is done. Default: every app is 0.
+	Priorities func(QueueID, ProcessInfo) int
+	// PriorityTurn is the shortest turn on a GPU that has an app with a
+	// priority: shorter than Planner.MinTurn, so that app never waits
+	// long for the others' turns, at the cost of more switching.
+	// Default: Planner.MinTurn, which changes nothing.
+	PriorityTurn time.Duration
+	// MaxUrgent is the longest one Urgent event holds a GPU. Default 1 s.
+	MaxUrgent time.Duration
 
 	// Observer is told what the engine does, for metrics. Default: nobody.
 	Observer Observer
@@ -88,6 +100,10 @@ type QueueStatus struct {
 	// enforced, and how a multi-GPU app is switched on its GPUs together.
 	Limit   int
 	OwnSlot bool
+	// Priority is how urgent the app's work is; 0 for most apps. Urgent is
+	// true while the apps below it are held off its GPUs for it.
+	Priority int
+	Urgent   bool
 	// Slot is how long in each round the queue is let on the GPU, on a GPU
 	// with slots (GPUStatus.Round is not zero). For a multi-GPU app that is
 	// its own slot, which it has on all its GPUs at once. For an app on
@@ -146,6 +162,8 @@ type queueState struct {
 	managed  bool
 	share    int
 	limit    int
+	priority int
+	urgent   time.Time // until when its last Urgent event holds its GPUs
 	want     time.Duration
 	applied  time.Duration
 	failures int
@@ -175,6 +193,12 @@ func NewEngine(b Backend, cfg EngineConfig) (*Engine, error) {
 	}
 	if cfg.Observer == nil {
 		cfg.Observer = noObserver{}
+	}
+	if cfg.Priorities == nil {
+		cfg.Priorities = func(QueueID, ProcessInfo) int { return 0 }
+	}
+	if cfg.MaxUrgent <= 0 {
+		cfg.MaxUrgent = time.Second
 	}
 	if cfg.Limits == nil {
 		cfg.Limits = func(QueueID, ProcessInfo) int { return 0 }
@@ -209,6 +233,18 @@ func (e *Engine) SetLimits(f LimitFunc) {
 	}
 	e.mu.Lock()
 	e.cfg.Limits = f
+	e.reload = true
+	e.mu.Unlock()
+	e.poke()
+}
+
+// SetPriorities replaces the priorities. Every GPU is replanned.
+func (e *Engine) SetPriorities(f func(QueueID, ProcessInfo) int) {
+	if f == nil {
+		f = func(QueueID, ProcessInfo) int { return 0 }
+	}
+	e.mu.Lock()
+	e.cfg.Priorities = f
 	e.reload = true
 	e.mu.Unlock()
 	e.poke()
@@ -376,6 +412,8 @@ func (e *Engine) step(ctx context.Context, plan PlannerConfig) time.Time {
 				dirty[ev.Queue.GPU] = true
 				e.log.Info("queue removed", "queue", ev.Queue.String())
 			}
+		case Urgent:
+			e.urgent(ev)
 		case QueueReset:
 			if s := e.queues[ev.Queue]; s != nil {
 				// Whatever was applied is gone: apply it again now.
@@ -501,8 +539,13 @@ func (e *Engine) replan(gpu string, cfg PlannerConfig) {
 		if s.managed && s.share <= 0 {
 			s.managed = false
 		}
+		s.priority = 0
 		if s.managed {
 			reqs = append(reqs, ShareRequest{Queue: q, Share: s.share})
+			if s.priority = e.cfg.Priorities(q, s.info); s.priority > 0 &&
+				e.cfg.PriorityTurn > 0 && e.cfg.PriorityTurn < cfg.MinTurn {
+				cfg.MinTurn = e.cfg.PriorityTurn
+			}
 		}
 	}
 	p, err := cfg.Plan(reqs)
@@ -539,6 +582,41 @@ func (e *Engine) replan(gpu string, cfg PlannerConfig) {
 	if p.Clamped {
 		e.log.Warn("shares are too far apart to keep in proportion", "gpu", gpu)
 	}
+}
+
+// urgent acts on an app saying it has work that should not wait: every
+// managed app of lower priority on its GPUs is kept off them until the work
+// is expected to be done. An app with no priority is ignored. Called with
+// e.mu held.
+func (e *Engine) urgent(ev Urgent) {
+	prio, group := 0, ""
+	gpus := map[string]bool{}
+	for q, s := range e.queues {
+		if q.Process == ev.Process && s.managed && s.priority > 0 {
+			prio, group = s.priority, s.group
+			gpus[q.GPU] = true
+		}
+	}
+	if prio == 0 || e.runner == nil {
+		return
+	}
+	until := time.Now().Add(min(max(ev.For, time.Millisecond), e.cfg.MaxUrgent))
+	var pause, run []QueueID
+	for q, s := range e.queues {
+		if !gpus[q.GPU] || !s.managed {
+			continue
+		}
+		switch {
+		case q.Process == ev.Process || group != "" && s.group == group:
+			s.urgent = until
+			if s.limit == 0 { // a limit holds even for urgent work
+				run = append(run, q)
+			}
+		case s.priority < prio:
+			pause = append(pause, q)
+		}
+	}
+	e.runner.hold(pause, run, until)
 }
 
 // replanGangs works out again which apps need slots (those on several GPUs
@@ -645,6 +723,8 @@ func (e *Engine) Snapshot() []GPUStatus {
 		if s.managed {
 			_, st.MultiGPU = e.multi[s.group]
 			st.Limit = s.limit
+			st.Priority = s.priority
+			st.Urgent = s.urgent.After(time.Now())
 			key := s.group
 			if s.limit > 0 {
 				key = slotGroup(q, s.group)

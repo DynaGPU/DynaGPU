@@ -104,19 +104,19 @@ func run(ctx context.Context, o options) error {
 	if err != nil {
 		return err
 	}
-	shares, groups, limits := cfg.ShareFunc(), core.GroupFunc(fileGroup), cfg.LimitFunc()
+	shares, groups, limits, prios := cfg.ShareFunc(), core.GroupFunc(fileGroup), cfg.LimitFunc(), cfg.PriorityFunc()
 	src := &status.Source{Version: version.Version, Backend: backend.Name(), Identify: fileIdentity}
 	var kc *cluster
 	if cfg.ShareSource == config.SourceKubernetes {
 		if kc, err = newCluster(cfg, &o); err != nil {
 			return err
 		}
-		shares, groups, limits = kc.share, kc.group, kc.limit
+		shares, groups, limits, prios = kc.share, kc.group, kc.limit, kc.priority
 		src.Node, src.Identify = kc.node, kc.identity
 	}
 	meter := metrics.New(src.Report)
 	engine, err := core.NewEngine(backend, core.EngineConfig{
-		Planner: cfg.Planner(), Shares: shares, Groups: groups, Limits: limits, Gang: cfg.Gang(), Observer: meter, Logger: o.log,
+		Planner: cfg.Planner(), Shares: shares, Groups: groups, Limits: limits, Priorities: prios, PriorityTurn: cfg.PriorityTurnOrDefault(), Gang: cfg.Gang(), Observer: meter, Logger: o.log,
 	})
 	if err != nil {
 		return err
@@ -187,6 +187,7 @@ func run(ctx context.Context, o options) error {
 				o.log.Warn("only the shares are reloaded; restart the agent for the other settings")
 			}
 			engine.SetLimits(next.LimitFunc())
+			engine.SetPriorities(next.PriorityFunc())
 			engine.SetShares(next.ShareFunc())
 			o.log.Info("shares reloaded", "rules", len(next.Shares), "default_share", next.DefaultShare)
 		case <-o.status:

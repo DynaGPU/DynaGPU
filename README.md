@@ -126,7 +126,7 @@ There are two separate paths:
 
 - It recalculates turns whenever an app starts or stops.
 - It measures each app's GPU time and pauses an app that hits its limit until the next time window.
-- When a high-priority app wakes up, it pauses lower-priority apps right away.
+- When a high-priority app says it has work, it pauses lower-priority apps right away.
 - It renews a safety lease for every app. If DynaGPU stops, paused apps resume on their own.
 - It publishes metrics, so you can see who got how much GPU time.
 
@@ -338,7 +338,7 @@ DynaGPU is built to **fail open**: if anything goes wrong, your GPU goes back to
 
 How to install it, and how to try it without a GPU: [Installing DynaGPU on Kubernetes](docs/install.md).
 
-What has and has not been tested: [What DynaGPU Has Been Tested On](docs/support-matrix.md). The product's first run on a real GPU: [results](docs/real-gpu-run.md). Hard limits: [Hard Limits](docs/limits.md). What it does not do: [What DynaGPU Is, and What It Is Not](docs/scope.md). The design, use cases and possible future features: [High-Level Design](docs/hld.md).
+What has and has not been tested: [What DynaGPU Has Been Tested On](docs/support-matrix.md). The product's first run on a real GPU: [results](docs/real-gpu-run.md). Hard limits: [Hard Limits](docs/limits.md). Priority: [Priority](docs/priority.md). What it does not do: [What DynaGPU Is, and What It Is Not](docs/scope.md). The design, use cases and possible future features: [High-Level Design](docs/hld.md).
 
 ## Roadmap
 
@@ -346,7 +346,7 @@ What has and has not been tested: [What DynaGPU Has Been Tested On](docs/support
 | --- | --- | --- |
 | 0. Feasibility test (3 weeks) | Prove on one GPU that turn lengths give the agreed shares, pausing is fast, and paused work resumes correctly | Done: go ([week 1](spike/results/week1.md), [week 2](spike/results/week2.md), [week 3](spike/results/week3.md)) |
 | 1. First release | Node agent, helper and NRI plugin, with guaranteed shares | Built. Passes in a test cluster with a fake GPU; not yet tested on a real GPU |
-| 2. Limits and priority | Hard limits per time window and instant pausing for urgent work | Hard limits are built and held within 1 point on an H100 ([Hard Limits](docs/limits.md)). Priority is planned |
+| 2. Limits and priority | Hard limits per time window and instant pausing for urgent work | Hard limits are built and held within 1 point on an H100 ([Hard Limits](docs/limits.md)). Priority is built; the app has to say when it has urgent work, with one function call ([Priority](docs/priority.md)) |
 | 3. Visibility | Metrics, a ready-made dashboard and the command-line tool | Metrics, dashboard and `dgctl` built for shares, with a fake GPU. Measured GPU time waits for phase 2 |
 | 4. Multi-GPU and standards | Switch multi-GPU apps on all their GPUs together (tested on 2 GPUs), and propose a standard `compute` capacity for DRA | Switching together is built and off by default ([how](docs/multi-gpu.md)); tested with a fake driver, not yet on a real GPU. The proposal is not written |
 

@@ -1,6 +1,7 @@
 // A fake GPU app for tests. It makes the driver calls a CUDA app makes when
 // it creates and frees contexts, on commands read from stdin:
 //
+//   urgent <ms>      call dynagpu_urgent(<ms>), as an app with urgent work would
 //   ctx <gpu>        create a context on GPU <gpu>, then set CUDA's 2048 µs timeslice
 //   ctx-nots <gpu>   the same, without setting a timeslice
 //   free <n>         free context n's whole client (as cudaDeviceReset does)
@@ -14,6 +15,10 @@
 // device 0x1000, subdevice 0x1001, copy groups 0x1010 and 0x1020, compute
 // group 0x1030, compute channels 0x1100..0x1107.
 
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE  // RTLD_DEFAULT
+#endif
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -147,6 +152,10 @@ int main(void) {
         _exit(st == NV_OK ? 0 : 1);
       }
       answer(pid > 0 ? NV_OK : 1, "fork", (int)pid);
+    } else if (!strcmp(cmd, "urgent")) {
+      // What a real app does: look the function up, and carry on without it.
+      int (*urgent)(unsigned) = (int (*)(unsigned))dlsym(RTLD_DEFAULT, "dynagpu_urgent");
+      answer(urgent && urgent(n) == 0 ? NV_OK : 1, "urgent", (int)n);
     } else if (!strcmp(cmd, "quit")) {
       break;
     } else {

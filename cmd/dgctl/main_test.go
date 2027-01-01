@@ -228,3 +228,20 @@ func TestStatusLimit(t *testing.T) {
 		t.Errorf("exit %d:\n%s", code, out)
 	}
 }
+
+func TestStatusPriority(t *testing.T) {
+	r := status.Report{Version: "v0.1.0", Backend: "nvidia", Enforcing: true, Level: "full", GPUs: []status.GPU{
+		{GPU: "GPU-0", CycleMicros: 10000, TotalShare: 100, Queues: []status.Queue{
+			{PID: 1, Identity: status.Identity{Pod: "chat"}, Managed: true, Share: 70, Priority: 1, WantMicros: 7000, AppliedMicros: 7000},
+			{PID: 2, Identity: status.Identity{Pod: "batch"}, Managed: true, Share: 30, WantMicros: 3000, AppliedMicros: 3000}}},
+	}}
+	code, out, _ := dgctl("status", "-addr", serve(t, func() status.Report { return r }))
+	if !strings.Contains(out, "7ms   7ms       ok, high priority\n") || code != 0 {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+	r.GPUs[0].Queues[0].Urgent = true
+	_, out, _ = dgctl("status", "-addr", serve(t, func() status.Report { return r }))
+	if !strings.Contains(out, "ok, high priority: the others are paused for it now") {
+		t.Errorf("during a hold:\n%s", out)
+	}
+}

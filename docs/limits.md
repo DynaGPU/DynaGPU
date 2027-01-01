@@ -1,6 +1,6 @@
 # Hard Limits
 
-_Written 2026-12-31. Covers items 34, 36 and part of 35 of Stage 6 of [the plan](plan.md). Tested against a fake driver and on one real H100, driver 615.71.10 (raw outputs: [`results/2026-12-31-h100-limits`](results/2026-12-31-h100-limits)). Priority (item 37) is not built, and GPU time is still not measured per app._
+_Written 2026-12-31. Covers items 34, 36 and part of 35 of Stage 6 of [the plan](plan.md). Tested against a fake driver and on one real H100, driver 615.71.10 (raw outputs: [`results/2026-12-31-h100-limits`](results/2026-12-31-h100-limits)). [Priority](priority.md) (item 37) is separate. GPU time is still not measured per app._
 
 ## Summary
 
@@ -145,7 +145,6 @@ What this leaves out:
 
 ## Not built
 
-- **Priority** (item 37): pausing other apps the moment an urgent app has work.
 - **Measured share top-up** (item 35): lengthening the turn of an app that waits. Limits on the other apps do the job today, at the cost above.
 - **A limit per container.** The annotation is per pod.
 - **Limits on several GPUs with different shares.**

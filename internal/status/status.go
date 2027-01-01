@@ -71,6 +71,10 @@ type Queue struct {
 	// GPUs together.
 	Limit   int  `json:"limit,omitempty"`
 	OwnSlot bool `json:"ownSlot,omitempty"`
+	// Priority is 1 for a high-priority app. Urgent is true while the
+	// other apps on its GPUs are held off for it.
+	Priority int  `json:"priority,omitempty"`
+	Urgent   bool `json:"urgent,omitempty"`
 }
 
 // Identity says whose process a queue belongs to.
@@ -194,6 +198,7 @@ func (s *Source) Report() Report {
 			o.WantMicros, o.AppliedMicros = micros(q.Want), micros(q.Applied)
 			o.MultiGPU, o.SlotMicros = q.MultiGPU, micros(q.Slot)
 			o.Limit, o.OwnSlot = q.Limit, q.OwnSlot
+			o.Priority, o.Urgent = q.Priority, q.Urgent
 			if q.Err != nil {
 				o.Error = q.Err.Error()
 			}

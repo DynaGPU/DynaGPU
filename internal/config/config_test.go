@@ -229,3 +229,32 @@ func TestLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestPriority(t *testing.T) {
+	c, err := Parse([]byte(`{"shares": [{"claim": "chat", "share": 70, "priority": "high"}, {"claim": "batch", "share": 30}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prio := c.PriorityFunc()
+	for claim, want := range map[string]int{"chat": 1, "batch": 0, "other": 0} {
+		if got := prio(core.QueueID{}, core.ProcessInfo{Claim: claim}); got != want {
+			t.Errorf("priority of %s: %d, want %d", claim, got, want)
+		}
+	}
+	if got := c.PriorityTurnOrDefault(); got != 2*time.Millisecond {
+		t.Errorf("default priorityTurn %v", got)
+	}
+	c, err = Parse([]byte(`{"minTurn": "1500us", "cycle": "10ms"}`))
+	if err != nil || c.PriorityTurnOrDefault() != 1500*time.Microsecond {
+		t.Errorf("priorityTurn must not be above minTurn: %v, %v", c.PriorityTurnOrDefault(), err)
+	}
+	for _, bad := range []string{
+		`{"shares": [{"claim": "a", "share": 30, "priority": "urgent"}]}`,
+		`{"priorityTurn": "100us"}`,
+		`{"priorityTurn": "6ms"}`,
+	} {
+		if _, err := Parse([]byte(bad)); err == nil {
+			t.Errorf("%s was accepted", bad)
+		}
+	}
+}

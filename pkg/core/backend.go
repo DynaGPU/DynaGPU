@@ -52,6 +52,15 @@ type QueueRemoved struct{ Queue QueueID }
 // and the core must apply its settings again.
 type QueueReset struct{ Queue QueueID }
 
+// Urgent says a process has work that should not wait: the app itself said
+// so. For is how long the app expects the work to take. The core acts on it
+// only for an app with a higher priority than its neighbours.
+type Urgent struct {
+	Process ProcessID
+	For     time.Duration
+}
+
+func (Urgent) isEvent()       {}
 func (QueueAdded) isEvent()   {}
 func (QueueRemoved) isEvent() {}
 func (QueueReset) isEvent()   {}

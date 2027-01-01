@@ -363,7 +363,24 @@ type gangRunner struct {
 	plan    *gangPlan
 	live    map[QueueID]bool // every queue there is; nil until the first plan
 	resets  []QueueID        // queues whose settings the backend dropped
+	holds   []gangHold
 	changed chan struct{}
+}
+
+// gangHold is an urgent app's claim on its GPUs for a short time: the
+// queues to keep off, and the queues to let run whatever the slots say.
+type gangHold struct {
+	pause, run []QueueID
+	until      time.Time
+}
+
+// hold keeps pause off the GPU and run on it until the given time, over
+// whatever the slots say. A later hold for the same queues extends it.
+func (r *gangRunner) hold(pause, run []QueueID, until time.Time) {
+	r.mu.Lock()
+	r.holds = append(r.holds, gangHold{pause, run, until})
+	r.mu.Unlock()
+	r.poke()
 }
 
 func newGangRunner(b Backend, o Observer, log *slog.Logger) *gangRunner {
@@ -422,6 +439,14 @@ func (r *gangRunner) run(ctx context.Context) {
 		r.mu.Lock()
 		plan, live, resets := r.plan, r.live, r.resets
 		r.resets = nil
+		now := time.Now()
+		var holds []gangHold
+		for _, h := range r.holds {
+			if h.until.After(now) {
+				holds = append(holds, h)
+			}
+		}
+		r.holds = holds
 		r.mu.Unlock()
 		for _, q := range resets {
 			delete(paused, q)
@@ -433,7 +458,6 @@ func (r *gangRunner) run(ctx context.Context) {
 				}
 			}
 		}
-		now := time.Now()
 		keep := map[string]bool{}
 		if plan != nil {
 			for _, s := range plan.sets {
@@ -469,6 +493,24 @@ func (r *gangRunner) run(ctx context.Context) {
 				want[q] = true
 			}
 		}
+		// An urgent app goes over the slots: its neighbours are off, and
+		// it is on, until its hold ends.
+		var holdEnds time.Time
+		for _, h := range holds {
+			for _, q := range h.pause {
+				if live == nil || live[q] {
+					want[q] = true
+				}
+			}
+			if holdEnds.IsZero() || h.until.Before(holdEnds) {
+				holdEnds = h.until
+			}
+		}
+		for _, h := range holds {
+			for _, q := range h.run {
+				delete(want, q)
+			}
+		}
 		call := func(q QueueID, pause bool) {
 			if busy[q] {
 				return // one call at a time for a queue; look again when it is back
@@ -502,6 +544,9 @@ func (r *gangRunner) run(ctx context.Context) {
 		var next time.Time
 		if again.After(now) {
 			next = again
+		}
+		if !holdEnds.IsZero() && (next.IsZero() || holdEnds.Before(next)) {
+			next = holdEnds
 		}
 		for _, s := range sets {
 			if next.IsZero() || s.ends.Before(next) {

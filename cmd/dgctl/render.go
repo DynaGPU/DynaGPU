@@ -85,6 +85,11 @@ func state(g status.GPU, q status.Queue) string {
 	switch {
 	case q.Error != "":
 		return "FAILING: " + q.Error
+	case q.Enforced() && q.Priority > 0 && q.Limit == 0 && (!q.MultiGPU || q.OwnSlot):
+		if q.Urgent {
+			return "ok, high priority: the others are paused for it now"
+		}
+		return "ok, high priority"
 	case q.Managed && q.Limit > 0 && !q.OwnSlot:
 		return fmt.Sprintf("LIMIT of %d%% NOT ENFORCED", q.Limit)
 	case q.Enforced() && q.Limit > 0 && g.RoundMicros > 0:

@@ -388,3 +388,14 @@ func TestLimitFromAnnotation(t *testing.T) {
 		t.Errorf("limit %d without the annotation", g.Limit)
 	}
 }
+
+func TestPriorityFromAnnotation(t *testing.T) {
+	for value, want := range map[string]int{"high": 1, " high ": 1, "normal": 0, "": 0, "urgent": 0} {
+		p := pod("chatbot", "chatbot-gpu", ctr{name: "server", claims: usesGPU, id: "aaa"})
+		p.Annotations = map[string]string{PriorityAnnotation: value}
+		h := start(t, Options{}, claim("chatbot-gpu", gpu("70")), p)
+		if g := h.managed("aaa", 70); g.Priority != want {
+			t.Errorf("annotation %q: priority %d, want %d", value, g.Priority, want)
+		}
+	}
+}

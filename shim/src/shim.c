@@ -135,6 +135,15 @@ static void on_control(unsigned size, void *arg) {
   if (ours) link_wake();
 }
 
+// dynagpu_urgent is the one thing an app can say to DynaGPU: "I have work
+// that should not wait, for about hold_ms milliseconds". If the app has a
+// priority, the agent keeps lower apps off its GPUs for that long. Call it
+// when a request arrives; calling it for every request of a burst is fine
+// and cheap. It returns 0 when the agent was told, -1 when there is none.
+// An app finds it with dlsym(RTLD_DEFAULT, "dynagpu_urgent"), so it needs
+// no header and still runs where DynaGPU is not installed.
+__attribute__((visibility("default"))) int dynagpu_urgent(unsigned hold_ms) { return link_urgent(hold_ms); }
+
 __attribute__((visibility("default"))) int ioctl(int fd, unsigned long request, ...) {
   va_list ap;
   va_start(ap, request);
