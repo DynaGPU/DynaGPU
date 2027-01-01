@@ -31,12 +31,20 @@ With the Helm chart: `--set config.multiGPU=align`.
 
 | Shares come from | Processes that are one app |
 | --- | --- |
-| Kubernetes claims | The processes of one container |
+| Kubernetes claims | The processes of one container. Pods that carry the same `dynagpu.io/group` annotation, in one namespace, are one app together |
 | The configuration file | The processes that name the same claim; without one, the same pod and container |
 
 An app is treated as multi-GPU when it has a share on more than one GPU. Two processes of an app on the same GPU are not.
 
-**A job spread over several pods is not one app.** One pod per GPU, as some MPI and training operators make, is seen as separate apps and is not switched together.
+**A job spread over several pods is one app only if you say so.** One pod per GPU, as some MPI and training operators make, is seen as separate apps unless every pod of the job has the same annotation:
+
+```yaml
+metadata:
+  annotations:
+    dynagpu.io/group: "train-42"
+```
+
+Give the pods of a job the same share. Only pods on the same node are switched together: DynaGPU does not line up GPUs across nodes. This has been tested against a fake API server only.
 
 ## How the slots work
 

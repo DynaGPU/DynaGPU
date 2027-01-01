@@ -2,6 +2,15 @@
 
 **Goal:** each app sharing an NVIDIA GPU on Kubernetes gets the GPU time it was promised, including CUDA graphs and long kernels, where HAMi-core's launch throttling fails.
 
+**Where things stand, 2027-01-01.** Stages 0 to 9 are built, with these gaps:
+
+- **Stage 6:** hard limits and priority are built ([limits](limits.md), [priority](priority.md)). GPU time per app (item 34) is not: no usable method was found in the driver. The share top-up (item 35) is done through limits. Priority latency (item 39) is not yet measured on a GPU.
+- **Stage 8:** built, never run on real GPUs (item 44).
+- **Stage 9:** the soak for days and the slow-call cause (item 48) are open. Items 50 and 51 are not planned: the project is for its author's own use. Item 52 waits for another vendor's hardware.
+- **Run on real hardware so far:** one H100, driver 615.71.10 ([first run](real-gpu-run.md), [limits](limits.md)).
+
+The rest of this page is the plan as first written. "HAMi" in it is history: DynaGPU is a separate project, and no results go to HAMi.
+
 **Starting point:** Stage 0 (spike E1 to E12 and the HAMi-core comparison) is done. The code today is a C shim, a probe and Python scripts. Nothing Kubernetes-side exists.
 
 **Facts from the spike that shape every stage:**

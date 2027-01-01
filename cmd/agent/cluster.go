@@ -121,6 +121,10 @@ func (c *cluster) group(_ core.QueueID, p core.ProcessInfo) string {
 	if !ok || !g.Managed {
 		return ""
 	}
+	if g.Group != "" {
+		// Pods of one job: one app, whichever pod a process is in.
+		return "group/" + g.Namespace + "/" + g.Group
+	}
 	return g.PodUID + "/" + g.Container
 }
 

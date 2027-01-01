@@ -180,7 +180,7 @@ The first three are Stage 6 of the plan. The rest are ideas, in rough order of h
 | 3 | **Priority** | **Built** ([Priority](priority.md)): the app says it has work with one call, and the others are paused. Still open: noticing work without the app's help | Pause and resume, which the helper already has |
 | 4 | **Share correction for apps that wait** | Lengthen the turn of an app that keeps giving its turn up, until its measured time matches its share | 1. The biggest gap found on the real GPU |
 | 5 | **Shortfall reporting** | `dgctl` and the claim say "got 50% of a 70% share", not just "turn in force" | 1 |
-| 6 | **Jobs across several pods** | Switch a distributed job's pods together, not only processes of one container | A way to name the group, such as a label |
+| 6 | **Jobs across several pods** | **Built** for pods on one node: the `dynagpu.io/group` annotation. Still open: across nodes | A way to name the group, such as a label |
 | 7 | **A real DRA driver** | Work with NVIDIA's DRA driver once it publishes `compute`, or a small driver of our own | The driver's support for consumable capacity |
 | 8 | **Admission check** | Refuse or warn about claims that cannot work: no memory request, shares over 100, a share on an unsupported node | A webhook or a validating policy |
 | 9 | **Burst credits** | An app that used less than its share earlier may use more for a while | 1 |

@@ -92,6 +92,11 @@ func (a *agent) accept() *conn {
 func (k *conn) welcome(leaseMS int) *conn {
 	k.t.Helper()
 	k.send(shimproto.New(shimproto.VerbWelcome, "v", "1", "lease_ms", strconv.Itoa(leaseMS)))
+	return k.listenTo()
+}
+
+// listenTo starts reading what a welcomed shim sends.
+func (k *conn) listenTo() *conn {
 	go func() {
 		defer close(k.closed)
 		buf := make([]byte, 1024)
@@ -116,9 +121,26 @@ func (k *conn) welcome(leaseMS int) *conn {
 }
 
 // connect is accept + welcome with a lease long enough not to matter.
+//
+// The shim waits one second for its welcome and then hangs up and tries
+// again. On a slow machine the test can be that late, so a connection the
+// shim has already given up on is skipped for the shim's next one.
 func (a *agent) connect() *conn {
 	a.t.Helper()
-	return a.accept().welcome(30000)
+	for try := 0; ; try++ {
+		k := a.accept()
+		b, err := shimproto.New(shimproto.VerbWelcome, "v", "1", "lease_ms", "30000").Encode()
+		if err != nil {
+			a.t.Fatal(err)
+		}
+		if _, err := k.c.Write(b); err != nil {
+			if try < 5 {
+				continue
+			}
+			a.t.Fatalf("send %q: %v", b, err)
+		}
+		return k.listenTo()
+	}
 }
 
 func (k *conn) send(m shimproto.Message) {

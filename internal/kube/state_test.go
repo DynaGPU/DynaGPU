@@ -399,3 +399,12 @@ func TestPriorityFromAnnotation(t *testing.T) {
 		}
 	}
 }
+
+func TestGroupFromAnnotation(t *testing.T) {
+	p := pod("rank-0", "chatbot-gpu", ctr{name: "server", claims: usesGPU, id: "aaa"})
+	p.Annotations = map[string]string{GroupAnnotation: " train-42 "}
+	h := start(t, Options{}, claim("chatbot-gpu", gpu("70")), p)
+	if g := h.managed("aaa", 70); g.Group != "train-42" {
+		t.Errorf("group %q", g.Group)
+	}
+}

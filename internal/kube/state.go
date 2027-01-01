@@ -61,6 +61,8 @@ type Grant struct {
 	Limit int
 	// Priority is 1 when the pod's PriorityAnnotation says "high", else 0.
 	Priority int
+	// Group is the pod's GroupAnnotation: the job the pod is one part of.
+	Group string
 	// Claim is the ResourceClaim the share comes from, when Managed.
 	Claim string
 	// Reason says why not, when not Managed.
@@ -312,6 +314,11 @@ func (s *State) setClaimUsers(podUID string, claimKeys map[string]bool) {
 	}
 }
 
+// GroupAnnotation is the pod annotation that names the job a pod is one
+// part of. The pods of a namespace with the same value are one app: on a
+// node where they use several GPUs they can be switched on them together.
+const GroupAnnotation = "dynagpu.io/group"
+
 // PriorityAnnotation is the pod annotation that says the pod's GPU work
 // should not wait: "high". When such an app says it has work, the other
 // apps on its GPUs are paused for it.
@@ -397,6 +404,7 @@ func (s *State) grant(ctx context.Context, pod *corev1.Pod, c *corev1.Container)
 	default:
 		g.Managed, g.Share, g.Claim = true, shares[0].share, shares[0].claim
 		g.Limit = s.limit(pod, g.Share)
+		g.Group = strings.TrimSpace(pod.Annotations[GroupAnnotation])
 		if v, ok := pod.Annotations[PriorityAnnotation]; ok {
 			switch strings.TrimSpace(v) {
 			case "high":
